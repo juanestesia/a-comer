@@ -102,6 +102,11 @@ class Prefs(context: Context) {
         get() = name.isNotBlank() && role != null && isValidCode(houseCode)
 
     /** El cocinero empieza un llamado nuevo: se borran las confirmaciones anteriores. */
+    /** Deja la comida en blanco (sin aviso ni respuestas). */
+    fun clearMeal() {
+        sp.edit().putLong("lastCallTime", 0L).putString("answers", "[]").putLong("lastSoonTime", 0L).apply()
+    }
+
     fun startCall(id: String) {
         sp.edit()
             .putString("lastCallId", id)

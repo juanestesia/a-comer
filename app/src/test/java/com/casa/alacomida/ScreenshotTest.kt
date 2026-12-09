@@ -35,11 +35,11 @@ class ScreenshotTest {
         houseCode = "alacomida-k3m9x2p7qr8tfz"
     }
 
-    private fun shot(file: String, content: @Composable () -> Unit) {
+    private fun shot(file: String, at: Long = 1500, content: @Composable () -> Unit) {
         AppEvents.connected.value = true
         rule.mainClock.autoAdvance = false
         rule.setContent { AppTheme { Surface(Modifier.fillMaxSize(), color = Pal.Night) { content() } } }
-        rule.mainClock.advanceTimeBy(1500)
+        rule.mainClock.advanceTimeBy(at)
         rule.onRoot().captureRoboImage("../screenshots/$file.png")
     }
 
@@ -48,7 +48,6 @@ class ScreenshotTest {
         shot("1-rol") { SetupScreen(p, canCancel = false) {} }
     }
 
-    @Config(qualifiers = "w390dp-h2400dp-xxhdpi")
     @Test fun cocinero() {
         val p = prefs(Role.COOK, "Mamá")
         p.upsertMember("d-juan", "Juan", Role.EATER); p.upsertMember("d-pedro", "Pedro", Role.EATER); p.upsertMember("d-sofi", "Sofi", Role.EATER)
@@ -61,7 +60,6 @@ class ScreenshotTest {
         shot("2-cocinero") { CookHome(p, 0, 0) {} }
     }
 
-    @Config(qualifiers = "w390dp-h1900dp-xxhdpi")
     @Test fun cookEnglish() {
         val p = prefs(Role.COOK, "Mom", en = true)
         p.upsertMember("d-juan", "Juan", Role.EATER)
@@ -70,6 +68,45 @@ class ScreenshotTest {
         shot("7-cook-en") { CookHome(p, 0, 0) {} }
     }
 
+    @Test fun rolAlAbrir() {
+        val p = prefs(Role.COOK, "Mamá")
+        shot("0-rol-al-abrir") { RolePickScreen(p) {} }
+    }
+
+    @Test fun chefCompacto() {
+        val p = prefs(Role.COOK, "Mamá")
+        listOf("Juan", "Pedro", "Sofi", "Abuela").forEach { p.upsertMember("d-" + it, it, Role.EATER) }
+        p.startCall("abc12345"); p.addAnswer("Juan", Reply.GO); p.addAnswer("Pedro", Reply.FIVE)
+        p.addRating(Rating(p.deviceId, "Mamá", "d-juan", "Juan", 5, "Rico", "c1", 1))
+        p.addRating(Rating(p.deviceId, "Mamá", "d-pedro", "Pedro", 4, "", "c1", 2))
+        p.put("myAsk", org.json.JSONObject().put("id", "q1").put("t", System.currentTimeMillis()).toString())
+        Today.addEatAnswer(p, "Juan", Eat.YES); Today.addEatAnswer(p, "Sofi", Eat.LATE); Today.addEatAnswer(p, "Abuela", Eat.NO)
+        Today.saveMenu(RuntimeEnvironment.getApplication(), Menu("🍝", "Fideos con salsa", "Mamá", System.currentTimeMillis(), false))
+        shot("9-chef-compacto") { CookHome(p, 0, 0) {} }
+    }
+
+    @Test fun chefCompactoSinAvisar() {
+        val p = prefs(Role.COOK, "Mamá")
+        listOf("Juan", "Pedro", "Sofi").forEach { p.upsertMember("d-" + it, it, Role.EATER) }
+        shot("10-chef-compacto-inicio", at = 600) { CookHome(p, 0, 0) {} }
+        rule.mainClock.advanceTimeBy(780)
+        rule.onRoot().captureRoboImage("../screenshots/11-chef-compacto-toque.png")
+    }
+
+    @Test fun limpiezaAutomatica() {
+        val app = RuntimeEnvironment.getApplication()
+        val p = prefs(Role.COOK, "Mamá")
+        p.startCall("viejo"); p.addAnswer("Juan", Reply.GO)
+        Today.saveMenu(app, Menu("🍝", "Fideos", "Mamá", System.currentTimeMillis(), false))
+        val now = System.currentTimeMillis()
+        org.junit.Assert.assertFalse(Today.cleanIfStale(app, now + 60_000))
+        org.junit.Assert.assertTrue(Today.cleanIfStale(app, now + Today.STALE_MS + 1))
+        org.junit.Assert.assertTrue(p.answers.isEmpty())
+        org.junit.Assert.assertEquals(0L, p.lastCallTime)
+        org.junit.Assert.assertNull(Today.menu(p))
+    }
+
+    @Config(qualifiers = "w390dp-h844dp-xxhdpi")
     @Test fun alarmEnglish() {
         prefs(Role.EATER, "Juan", en = true)
         shot("8-alarm-en") { AlarmScreen("Mom", level = 1, onConfirm = {}) }

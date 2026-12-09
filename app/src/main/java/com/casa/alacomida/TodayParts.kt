@@ -63,46 +63,6 @@ internal fun Eat.colors(): Pair<Color, Color> = when (this) {
 
 // ---------- Cocinero ----------
 
-/** tr("¿Quién come hoy?", "Who's eating today?") y tr("Menú del día", "Today's menu"). */
-@Composable
-internal fun CookTodayButtons(prefs: Prefs, tick: Long) {
-    val ctx = LocalContext.current
-    val asked = remember(tick) { Today.myAsk(prefs) != null }
-    var asking by remember { mutableStateOf(false) }
-    var editMenu by remember { mutableStateOf(false) }
-    val flat = Brush.linearGradient(listOf(Color.White.copy(alpha = .12f), Color.White.copy(alpha = .08f)))
-    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-        PillButton(
-            when { asking -> tr("Preguntando…", "Asking…"); asked -> tr("Preguntar de nuevo", "Ask again"); else -> tr("¿Quién come hoy?", "Who's eating today?") },
-            flat, Pal.Lavender, Modifier.weight(1f), height = 52.dp, fontSize = 15.sp, enabled = !asking
-        ) { asking = true; Today.ask(ctx) { asking = false } }
-        PillButton(tr("Menú del día", "Today's menu"), flat, Pal.Peach, Modifier.weight(1f), height = 52.dp, fontSize = 15.sp) { editMenu = true }
-    }
-    if (editMenu) MenuEditor { editMenu = false }
-}
-
-/** Resumen de tr("¿Quién come hoy?", "Who's eating today?") para el cocinero. */
-@Composable
-internal fun EatSummary(prefs: Prefs, tick: Long) {
-    if (remember(tick) { Today.myAsk(prefs) } == null) return
-    val answers = remember(tick) { Today.eatAnswers(prefs) }
-    DarkCard(Modifier.enter(0)) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(tr("Hoy comen", "Eating today"), fontFamily = Fredoka, fontWeight = FontWeight.SemiBold, fontSize = 19.sp, color = Pal.Ink, modifier = Modifier.weight(1f))
-            val plates = answers.count { it.eat != Eat.NO } + 1
-            Chip(if (Lang.isEn) "$plates ${if (plates == 1) "plate" else "plates"} (with you)" else "$plates ${if (plates == 1) "plato" else "platos"} (contigo)", Color(0xFF3D2436), Pal.Peach)
-        }
-        if (answers.isEmpty()) Text(tr("Esperando respuestas…", "Waiting for answers…"), color = Pal.Muted, fontSize = 14.sp)
-        answers.forEach { a ->
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(a.name, color = Pal.Ink, fontWeight = FontWeight.ExtraBold, fontSize = 15.sp, modifier = Modifier.weight(1f))
-                val (bg, fg) = a.eat.colors()
-                Chip(a.eat.label(), bg, fg, dot = fg)
-            }
-        }
-    }
-}
-
 private val emojiPicker = Today.EMOJIS
 
 /** Elegir emoji, escribir qué hay y (opcional) sumar una foto. */

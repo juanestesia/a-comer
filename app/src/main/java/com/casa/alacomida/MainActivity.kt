@@ -52,6 +52,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -147,6 +148,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
+        Today.cleanIfStale(this)
         Notifs.ensureChannels(this)
         ListenerService.start(this)
         CookWidget.updateAll(this)
@@ -159,10 +161,14 @@ private fun AppRoot(resumeTick: Int, invite: Invite.Data?, onInviteUsed: () -> U
     val ctx = LocalContext.current
     val prefs = remember { Prefs(ctx) }
     var editing by remember { mutableStateOf(!prefs.isConfigured) }
+    // Al abrir la app (no al volver de otra pantalla) se pregunta el rol.
+    var pickRole by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(prefs.isConfigured && invite == null) }
     val tick by AppEvents.tick.collectAsState()
-    LaunchedEffect(invite) { if (invite != null) editing = true }
+    LaunchedEffect(invite) { if (invite != null) { editing = true; pickRole = false } }
 
-    if (editing) {
+    if (pickRole && !editing) {
+        RolePickScreen(prefs) { pickRole = false }
+    } else if (editing) {
         key(invite) {
             SetupScreen(prefs, canCancel = prefs.isConfigured, invite = invite, onDone = { onInviteUsed(); editing = false })
         }
@@ -330,6 +336,51 @@ private fun fieldColors() = OutlinedTextFieldDefaults.colors(
     focusedTextColor = Pal.Ink, unfocusedTextColor = Pal.Ink, cursorColor = Pal.Peach,
 )
 
+/** Pantalla rápida al abrir: un toque y entras como chef o comensal. */
+@Composable
+internal fun RolePickScreen(prefs: Prefs, onDone: () -> Unit) {
+    val ctx = LocalContext.current
+    val haptic = rememberHaptic()
+    fun pick(r: Role) {
+        haptic(true)
+        if (prefs.role != r) {
+            prefs.role = r
+            prefs.lastHiTime = 0
+            ListenerService.start(ctx, restart = true)
+            CookWidget.updateAll(ctx)
+        }
+        onDone()
+    }
+    Column(
+        Modifier.fillMaxSize().background(Pal.Night)
+            .glows(Glow(Pal.Pink, .95f, .02f, .8f, .30f), Glow(Pal.Lavender, 0f, .55f, .75f, .25f))
+            .statusBarsPadding().navigationBarsPadding()
+            .padding(horizontal = 22.dp, vertical = 24.dp),
+        verticalArrangement = Arrangement.spacedBy(18.dp)
+    ) {
+        Text(tr("Hola, ${prefs.name}", "Hi, ${prefs.name}"), fontSize = 17.sp, color = Pal.Muted, fontWeight = FontWeight.Bold)
+        Text(tr("¿Qué te toca hoy?", "What's your role today?"), fontFamily = Fredoka, fontWeight = FontWeight.Bold, fontSize = 34.sp, color = Pal.Ink, lineHeight = 38.sp)
+        Spacer(Modifier.weight(.3f))
+        Row(Modifier.fillMaxWidth().enter(60), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+            RoleCard(
+                label = tr("COCINO", "I COOK"), tag = tr("CHEF", "CHEF"), selected = true,
+                brush = Brush.linearGradient(listOf(Pal.Peach, Pal.Coral)), modifier = Modifier.weight(1f),
+                onClick = { pick(Role.COOK) }
+            ) { ChefFace(Modifier.width(110.dp)) }
+            RoleCard(
+                label = tr("COMO", "I EAT"), tag = tr("HAMBRE", "HUNGRY"), selected = true,
+                brush = Brush.linearGradient(listOf(Pal.Mint, Pal.Teal)), modifier = Modifier.weight(1f),
+                onClick = { pick(Role.EATER) }
+            ) { HungryFace(Modifier.width(110.dp)) }
+        }
+        Text(
+            tr("Toca una para entrar", "Tap one to continue"), fontSize = 15.sp, color = Pal.Muted,
+            modifier = Modifier.align(Alignment.CenterHorizontally)
+        )
+        Spacer(Modifier.weight(1f))
+    }
+}
+
 @Composable
 private fun RoleCard(
     label: String, tag: String, selected: Boolean, brush: Brush, modifier: Modifier,
@@ -402,155 +453,12 @@ private fun Header(name: String, tag: String, tagColor: Color, avatarColor: Colo
     }
 }
 
-private val cookStars = listOf(
-    Star(.1f, .3f, 11f, Pal.Butter), Star(.9f, .4f, 8f, Pal.Butter), Star(.86f, .8f, 10f, Pal.Pink),
-    Star(.16f, .72f, 4f, Pal.Peach, dot = true), Star(.82f, .22f, 3f, Pal.Pink, dot = true), Star(.06f, .5f, 3f, Pal.Butter, dot = true),
-)
 private val eaterStars = listOf(
     Star(.12f, .28f, 11f, Pal.Butter), Star(.9f, .48f, 8f, Pal.Butter), Star(.14f, .78f, 8f, Pal.Sky),
     Star(.22f, .56f, 4f, Pal.Lavender, dot = true), Star(.78f, .34f, 3f, Pal.Lavender, dot = true), Star(.9f, .7f, 4f, Pal.Sky, dot = true),
 )
 
 // ---------- Cocinero ----------
-
-@Composable
-internal fun CookHome(prefs: Prefs, tick: Long, resumeTick: Int, onEdit: () -> Unit) {
-    val ctx = LocalContext.current
-    var sending by remember { mutableStateOf(false) }
-    var error by remember { mutableStateOf<String?>(null) }
-    val answers = remember(tick, sending) { prefs.answers }
-    val confirmations = answers.filter { it.reply != Reply.NO }
-    val recorder = remember { VoiceRecorder(ctx) }
-    var voiceVersion by remember { mutableIntStateOf(0) }
-    val lastSoon = remember(tick) { prefs.lastSoonTime }
-    val myScore = remember(tick) { prefs.scoreOf(prefs.deviceId) }
-    val otherScores = remember(tick) { prefs.cookScores().filter { it.cookId != prefs.deviceId } }
-    val lastCall = remember(tick, sending) { prefs.lastCallTime }
-    val bob = rememberBob()
-    val pulse = rememberPulse()
-    val reduce = rememberReduceMotion()
-    val haptic = rememberHaptic()
-    val scope = rememberCoroutineScope()
-    val potPress = remember { MutableInteractionSource() }
-    val kick = remember { Animatable(0f) }   // rebote extra al soltar
-    val lid = remember { Animatable(0f) }    // tapa que salta
-    val wave = remember { Animatable(1f) }   // onda de color
-    var justSent by remember { mutableStateOf(false) }
-    LaunchedEffect(justSent) { if (justSent) { delay(2600); justSent = false } }
-
-    // Nueva confirmación → confites + vibración
-    var burst by remember { mutableIntStateOf(0) }
-    var seen by remember { mutableIntStateOf(confirmations.size) }
-    LaunchedEffect(confirmations.size) {
-        if (confirmations.size > seen) { burst++; haptic(true) }
-        seen = confirmations.size
-    }
-
-    fun send() {
-        haptic(true)
-        if (!reduce) {
-            scope.launch { kick.snapTo(0f); kick.animateTo(1f, tween(130, easing = EaseOut)); kick.animateTo(0f, bouncy()) }
-            scope.launch { lid.snapTo(0f); lid.animateTo(1f, tween(170, easing = EaseOut)); lid.animateTo(0f, spring(.3f, 420f)) }
-            scope.launch { wave.snapTo(0f); wave.animateTo(1f, tween(800, easing = EaseOut)) }
-        }
-        sending = true
-        justSent = false
-        error = null
-        val audio = recorder.file.takeIf { recorder.hasAudio }
-        Calls.call(ctx, audio) { ok, audioOk ->
-            sending = false
-            justSent = ok
-            voiceVersion++
-            error = when {
-                !ok -> tr("No se pudo enviar. ¿Hay internet?", "Couldn't send. Are you online?")
-                !audioOk -> tr("El llamado salió, pero sin tu audio.", "The call went out, but without your audio.")
-                else -> null
-            }
-        }
-    }
-
-    Column(Modifier.fillMaxSize().background(Pal.Night).verticalScroll(rememberScrollState()).navigationBarsPadding()) {
-        Hero(
-            height = 560.dp,
-            base = Brush.verticalGradient(listOf(Color(0xFF3B2142), Color(0xFF231B35))),
-            glows = arrayOf(Glow(Pal.Coral, .9f, .05f, .75f, .55f), Glow(Pal.Pink, .05f, .8f, .65f, .40f), Glow(Pal.Peach, .5f, .55f, .55f, .22f)),
-            stars = cookStars
-        ) {
-            Header(prefs.name, tr("CHEF", "CHEF"), Pal.Butter, Pal.Peach, onEdit)
-            VSpace(28)
-            Box(Modifier.size(310.dp), contentAlignment = Alignment.Center) {
-                // Onda que se expande hasta el borde al tocar
-                Canvas(Modifier.matchParentSize()) {
-                    val v = wave.value
-                    if (v < 1f) {
-                        val r = 130.dp.toPx() * (1f + 2.2f * v)
-                        drawCircle(Pal.Pink.copy(alpha = .55f * (1f - v)), r, style = Stroke((14.dp.toPx() * (1f - v)).coerceAtLeast(1f)))
-                        drawCircle(Pal.Peach.copy(alpha = .18f * (1f - v)), r)
-                    }
-                }
-                Box(Modifier.size(260.dp).graphicsLayer { scaleX = 1.07f + .06f * pulse; scaleY = scaleX }.clip(CircleShape).background(Color.White.copy(alpha = .06f)))
-                Box(Modifier.size(260.dp).graphicsLayer { scaleX = 1.03f + .03f * pulse; scaleY = scaleX }.clip(CircleShape).background(Color.White.copy(alpha = .10f)))
-                Box(
-                    Modifier.size(260.dp)
-                        .pressScale(potPress, .9f)
-                        .graphicsLayer { val k = 1f + .14f * kick.value; scaleX = k; scaleY = k }
-                        .clip(CircleShape)
-                        .background(Brush.linearGradient(listOf(Pal.Peach, Pal.Pink), start = Offset(0f, 0f), end = Offset(700f, 700f)))
-                        .clickable(potPress, LocalIndication.current, enabled = !sending, role = SemRole.Button) { send() }
-                        .semantics { contentDescription = tr("Avisar que la comida está lista", "Tell everyone dinner is ready") },
-                    contentAlignment = Alignment.Center
-                ) {
-                    PotCharacter(Modifier.width(190.dp).graphicsLayer { translationY = bob }, lid = lid.value)
-                }
-            }
-            VSpace(18)
-            AnimatedContent(
-                targetState = when { sending -> tr("Avisando…", "Calling…"); justSent -> tr("¡Avisado!", "Called!"); else -> tr("¡Está lista la comida!", "Dinner's ready!") },
-                transitionSpec = {
-                    (fadeIn(tween(240, easing = EaseOut)) + scaleIn(tween(240, easing = EaseOut), initialScale = .88f))
-                        .togetherWith(fadeOut(tween(120, easing = EaseOut)) + scaleOut(tween(120), targetScale = 1.06f))
-                },
-                label = "title"
-            ) { t ->
-                Text(t, fontFamily = Fredoka, fontWeight = FontWeight.Bold, fontSize = 28.sp, color = Color.White, textAlign = TextAlign.Center)
-            }
-            Text(tr("Toca la olla y a todos les suena", "Tap the pot and everyone's phone rings"), fontSize = 15.sp, color = Color.White.copy(alpha = .85f), fontWeight = FontWeight.SemiBold)
-        }
-
-        Column(Modifier.padding(22.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            error?.let { Chip(it, Color(0xFF45203A), Color(0xFFFFD9E2)) }
-            VoiceControl(recorder, voiceVersion) { voiceVersion++ }
-            SoonButton(lastSoon)
-            CookTodayButtons(prefs, tick)
-            MenuCard(prefs, tick)
-            EatSummary(prefs, tick)
-            key(resumeTick, tick) { PermissionsSection(Role.COOK) }
-
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Text(tr("¿Quién viene?", "Who's coming?"), fontFamily = Fredoka, fontWeight = FontWeight.SemiBold, fontSize = 21.sp, color = Pal.Ink, modifier = Modifier.weight(1f))
-                if (lastCall > 0) Chip(tr("Aviso ${formatTime(lastCall)}", "Called ${formatTime(lastCall)}"), Color(0xFF3D2436), Pal.Peach)
-            }
-            AnswersList(prefs, tick, burst)
-            VSpace(4)
-            MyScoreCard(myScore, tick)
-            ScoresCard(otherScores, tr("Otros cocineros", "Other cooks"))
-
-            Row(
-                Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp))
-                    .background(Brush.linearGradient(listOf(Pal.Butter, Pal.Peach))).padding(14.dp),
-                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                Box(Modifier.size(44.dp).clip(RoundedCornerShape(14.dp)).background(Pal.Dark), contentAlignment = Alignment.Center) {
-                    Text("+", color = Pal.Butter, fontFamily = Fredoka, fontWeight = FontWeight.Bold, fontSize = 26.sp)
-                }
-                Text(
-                    tr("Suma el widget: mantén presionada la pantalla de inicio → Widgets → ¡A comer!", "Add the widget: long-press your home screen → Widgets → ¡A comer!"),
-                    color = Pal.Dark, fontSize = 14.sp, fontWeight = FontWeight.Bold, lineHeight = 18.sp
-                )
-            }
-        }
-    }
-}
 
 // ---------- Comensal ----------
 
@@ -613,10 +521,16 @@ private fun formatTime(ms: Long) = SimpleDateFormat("HH:mm", Locale.getDefault()
 
 // ---------- Permisos ----------
 
-private class PermItem(val title: String, val desc: String, val action: () -> Unit)
+internal class PermItem(val title: String, val desc: String, val action: () -> Unit)
 
 @Composable
 private fun PermissionsSection(role: Role) {
+    PermissionsCard(rememberPermItems(role))
+}
+
+/** Lo que falta activar para que la app funcione bien. */
+@Composable
+internal fun rememberPermItems(role: Role): List<PermItem> {
     val ctx = LocalContext.current
     val pkg = ctx.packageName
     val nm = ctx.getSystemService(NotificationManager::class.java)
@@ -644,8 +558,12 @@ private fun PermissionsSection(role: Role) {
             }
         )
     }
-    if (items.isEmpty()) return
+    return items
+}
 
+@Composable
+internal fun PermissionsCard(items: List<PermItem>) {
+    if (items.isEmpty()) return
     DarkCard(color = Color(0xFF3A2034)) {
         Text(tr("Falta activar ${items.size} cosa(s)", "${items.size} thing(s) left to turn on"), fontFamily = Fredoka, fontWeight = FontWeight.SemiBold, fontSize = 18.sp, color = Pal.Pink)
         items.forEach { item ->

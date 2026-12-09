@@ -40,6 +40,27 @@ object Today {
 
     fun menuPhoto(c: Context) = File(c.filesDir, "menu.jpg")
 
+    /** Si pasaron más de 4 h desde lo último de esta comida, se limpia la pantalla. */
+    const val STALE_MS = 4 * 60 * 60_000L
+
+    private fun timeOf(p: Prefs, key: String) =
+        p.str(key)?.let { runCatching { JSONObject(it).getLong("t") }.getOrNull() } ?: 0L
+
+    /** Borra respuestas, "quién come", menú y aviso de 10 min de una comida vieja. Las estrellas quedan. */
+    fun cleanIfStale(c: Context, now: Long = System.currentTimeMillis()): Boolean {
+        val p = Prefs(c)
+        val last = maxOf(p.lastCallTime, timeOf(p, "myAsk"), timeOf(p, "menu"), timeOf(p, "pendingAsk"), p.lastSoonTime)
+        if (last == 0L || now - last < STALE_MS) return false
+        p.clearMeal()
+        p.put("myAsk", null)
+        p.put("eatAnswers", "[]")
+        p.put("pendingAsk", null)
+        p.put("menu", null)
+        menuPhoto(c).delete()
+        AppEvents.bump()
+        return true
+    }
+
     // ---------- ¿Quién come hoy? ----------
 
     /** Cocinero: la pregunta que lanzó hoy (id, hora). */
