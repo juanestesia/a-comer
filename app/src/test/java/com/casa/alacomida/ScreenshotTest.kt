@@ -1,5 +1,6 @@
 package com.casa.alacomida
 
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
@@ -91,6 +92,17 @@ class ScreenshotTest {
         shot("10-chef-compacto-inicio", at = 600) { CookHome(p, 0, 0) {} }
         rule.mainClock.advanceTimeBy(780)
         rule.onRoot().captureRoboImage("../screenshots/11-chef-compacto-toque.png")
+    }
+
+    @Test fun grabando() {
+        val p = prefs(Role.COOK, "Mamá")
+        listOf("Juan", "Pedro").forEach { p.upsertMember("d-" + it, it, Role.EATER) }
+        shot("13-grabando") {
+            Box(Modifier.fillMaxSize()) {
+                CookHome(p, 0, 0) {}
+                RecordingOverlay(true, .4f, onCancel = {})
+            }
+        }
     }
 
     @Test fun limpiezaAutomatica() {

@@ -5,7 +5,13 @@ import android.content.pm.PackageManager
 import android.graphics.BitmapFactory
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.foundation.Canvas
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.fadeIn
@@ -188,7 +194,15 @@ internal fun CookHome(prefs: Prefs, tick: Long, resumeTick: Int, onEdit: () -> U
             scope.launch { recProgress.snapTo(0f); recProgress.animateTo(1f, tween(VoiceRecorder.MAX_MS, easing = LinearEasing)) }
         }
     }
+    fun cancelRec() {
+        if (!recording) return
+        recording = false
+        recorder.discard()
+        scope.launch { recProgress.snapTo(0f) }
+        haptic(false)
+    }
     val mic = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { ok -> if (ok) startRec() }
+    BackHandler(recording) { cancelRec() }
 
     var soonSending by remember { mutableStateOf(false) }
     var soonFailed by remember { mutableStateOf(false) }
@@ -216,6 +230,7 @@ internal fun CookHome(prefs: Prefs, tick: Long, resumeTick: Int, onEdit: () -> U
     }
     LaunchedEffect(perms.isEmpty()) { if (perms.isEmpty()) showPerms = false }
 
+    Box(Modifier.fillMaxSize()) {
     Column(
         Modifier.fillMaxSize().background(Pal.Night)
             .glows(Glow(Pal.Coral, .95f, .0f, .7f, .35f), Glow(Pal.Pink, 0f, .35f, .6f, .22f))
@@ -255,7 +270,7 @@ internal fun CookHome(prefs: Prefs, tick: Long, resumeTick: Int, onEdit: () -> U
         // Acciones
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             ActionTile(
-                "🎙", if (recording) tr("Toca para\navisar", "Tap to\ncall") else tr("Grita\ny avisa", "Shout\n& call"),
+                "🎙", if (recording) tr("Grabando…", "Recording…") else tr("Grita\ny avisa", "Shout\n& call"),
                 Color(0xFFFFB3A7), Pal.Coral, Color(0xFFB8505A), 0, Modifier.weight(1f),
                 progress = if (recording) recProgress.value else null, enabled = !sending
             ) {
@@ -300,6 +315,69 @@ internal fun CookHome(prefs: Prefs, tick: Long, resumeTick: Int, onEdit: () -> U
                 }
             }
             ConfettiBurst(burst, Modifier.matchParentSize(), count = 10, reach = .9f)
+        }
+    }
+    RecordingOverlay(recording, recProgress.value, onCancel = { cancelRec() })
+    }
+}
+
+/**
+ * Mientras se graba: el fondo se oscurece y aparece una tarjeta grande con el micrófono latiendo,
+ * y la cuenta regresiva. A los 5 s se envía solo. Solo se puede cancelar; tocar fuera no hace nada.
+ */
+@Composable
+internal fun RecordingOverlay(visible: Boolean, progress: Float, onCancel: () -> Unit) {
+    val reduce = rememberReduceMotion()
+    AnimatedVisibility(visible, enter = fadeIn(tween(200, easing = EaseOut)), exit = fadeOut(tween(150, easing = EaseOut))) {
+        Box(
+            Modifier.fillMaxSize().background(Color.Black.copy(alpha = .72f))
+                .clickable(remember { MutableInteractionSource() }, indication = null) { },
+            contentAlignment = Alignment.Center
+        ) {
+            val pop = remember { Animatable(if (reduce) 1f else .88f) }
+            LaunchedEffect(Unit) { pop.animateTo(1f, spring(.55f, 500f)) }
+            val loop = rememberInfiniteTransition(label = "rec")
+            val ring by loop.animateFloat(0f, 1f, infiniteRepeatable(tween(1100, easing = EaseOut)), label = "ring")
+            val beat by loop.animateFloat(0f, 1f, infiniteRepeatable(tween(550, easing = EaseInOut), RepeatMode.Reverse), label = "beat")
+            val left = kotlin.math.ceil(VoiceRecorder.MAX_MS / 1000f * (1f - progress)).toInt().coerceIn(1, VoiceRecorder.MAX_MS / 1000)
+
+            Column(
+                Modifier.padding(28.dp).fillMaxWidth().graphicsLayer { scaleX = pop.value; scaleY = pop.value }
+                    .clip(RoundedCornerShape(34.dp)).background(Pal.Surface).padding(24.dp),
+                horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(14.dp)
+            ) {
+                Box(Modifier.size(170.dp), contentAlignment = Alignment.Center) {
+                    // Ondas de sonido que salen del micrófono
+                    if (!reduce) Canvas(Modifier.matchParentSize()) {
+                        val r = size.minDimension / 2 * (.55f + .45f * ring)
+                        drawCircle(Pal.Coral.copy(alpha = .5f * (1f - ring)), r, style = Stroke(5.dp.toPx() * (1f - ring) + 1f))
+                    }
+                    // Anillo de tiempo
+                    Canvas(Modifier.size(132.dp)) {
+                        val w = 7.dp.toPx()
+                        drawArc(Color.White.copy(alpha = .1f), 0f, 360f, false, style = Stroke(w))
+                        drawArc(Pal.Coral, -90f, 360f * progress, false, style = Stroke(w, cap = StrokeCap.Round))
+                    }
+                    Box(
+                        Modifier.size(100.dp).graphicsLayer { val k = 1f + (if (reduce) 0f else .06f * beat); scaleX = k; scaleY = k }
+                            .clip(CircleShape).background(Brush.linearGradient(listOf(Color(0xFFFF8A8A), Pal.Coral))),
+                        contentAlignment = Alignment.Center
+                    ) { Text("🎙", fontSize = 44.sp) }
+                }
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Box(Modifier.size(12.dp).graphicsLayer { alpha = .4f + .6f * beat }.clip(CircleShape).background(Color(0xFFFF5A5A)))
+                    Text(tr("Grabando…", "Recording…"), fontFamily = Fredoka, fontWeight = FontWeight.Bold, fontSize = 28.sp, color = Pal.Ink)
+                }
+                Text(
+                    tr("¡Grita! Se envía solo en $left s", "Shout! Sends by itself in $left s"),
+                    color = Pal.Muted, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center
+                )
+                Text(
+                    tr("Cancelar", "Cancel"), color = Pal.Muted, fontWeight = FontWeight.Bold, fontSize = 16.sp,
+                    modifier = Modifier.clip(CircleShape).clickable(role = SemRole.Button, onClick = onCancel)
+                        .padding(horizontal = 20.dp, vertical = 10.dp)
+                )
+            }
         }
     }
 }
