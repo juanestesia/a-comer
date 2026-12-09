@@ -82,6 +82,16 @@ object Today {
         p.put("eatAnswers", a.toString())
     }
 
+    /** Los que no comen hoy (respondieron "No" o el chef los marcó): no les llega el aviso. */
+    fun skipped(p: Prefs): List<String> = eatAnswers(p).filter { it.eat == Eat.NO }.map { it.name }
+
+    /** El chef toca el estado de alguien: "No viene" ⇄ "Viene". Una respuesta nueva lo reemplaza. */
+    fun toggle(p: Prefs, who: String) {
+        val now = eatAnswers(p).firstOrNull { it.name == who }?.eat
+        addEatAnswer(p, who, if (now == Eat.NO) Eat.YES else Eat.NO)
+        AppEvents.bump()
+    }
+
     fun ask(ctx: Context, onResult: (Boolean) -> Unit) {
         val p = Prefs(ctx)
         val id = UUID.randomUUID().toString().take(8)

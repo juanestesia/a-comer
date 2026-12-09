@@ -110,6 +110,14 @@ class ScreenshotTest {
         shot("15-widget-avisado") { SentCard(RecState.DONE) }
     }
 
+    @Test fun chefMarcaQuienNoViene() {
+        val p = prefs(Role.COOK, "Mamá")
+        Today.toggle(p, "Pedro")
+        org.junit.Assert.assertEquals(listOf("Pedro"), Today.skipped(p))
+        Today.toggle(p, "Pedro")
+        org.junit.Assert.assertEquals(emptyList<String>(), Today.skipped(p))
+    }
+
     @Test fun limpiezaAutomatica() {
         val app = RuntimeEnvironment.getApplication()
         val p = prefs(Role.COOK, "Mamá")

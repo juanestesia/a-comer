@@ -117,7 +117,9 @@ import java.util.Locale
  * Pantalla del chef y sus piezas.
  */
 
-private data class Person(val name: String, val eat: Eat?, val reply: Reply?, val called: Boolean)
+private data class Person(val name: String, val eat: Eat?, val reply: Reply?, val called: Boolean) {
+    val skip get() = eat == Eat.NO
+}
 
 /**
  * Pantalla del chef, compacta: todo cabe sin deslizar.
@@ -146,7 +148,7 @@ internal fun CookHome(prefs: Prefs, tick: Long, resumeTick: Int, onEdit: () -> U
     val others = remember(tick) { prefs.cookScores().filter { it.cookId != prefs.deviceId } }
     val perms = key(resumeTick, tick) { rememberPermItems(Role.COOK) }
     val people = (members + answers.keys + eats.keys).distinct().map { Person(it, eats[it], answers[it], lastCall > 0) }
-    val plates = eats.values.count { it != Eat.NO } + 1
+    val eating = people.count { !it.skip }
 
     var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
     LaunchedEffect(lastCall) { while (true) { now = System.currentTimeMillis(); delay(15_000) } }
@@ -306,12 +308,13 @@ internal fun CookHome(prefs: Prefs, tick: Long, resumeTick: Int, onEdit: () -> U
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text(tr("Respuestas", "Answers"), fontFamily = Fredoka, fontWeight = FontWeight.SemiBold, fontSize = 18.sp, color = Pal.Ink, modifier = Modifier.weight(1f))
-                    if (asked) Chip(if (Lang.isEn) "$plates ${if (plates == 1) "plate" else "plates"}" else "$plates ${if (plates == 1) "plato" else "platos"}", Color(0xFF3D2436), Pal.Peach)
+                    if (people.isNotEmpty()) Chip(tr("Comen $eating de ${people.size}", "$eating of ${people.size} eating"), Color(0xFF3D2436), Pal.Peach)
                     if (lastCall > 0) Chip(SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date(lastCall)), Color.White.copy(alpha = .08f), Pal.Muted)
                 }
                 if (people.isEmpty()) Text(tr("Invita a tu casa para ver quién viene.", "Invite your house to see who's coming."), color = Pal.Muted, fontSize = 14.sp)
+                else Text(tr("Toca el estado para cambiarlo. A los que no vienen no les llega el aviso.", "Tap a status to change it. People not coming won't get the call."), color = Pal.Muted, fontSize = 12.sp, lineHeight = 15.sp)
                 LazyColumn(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    itemsIndexed(people, key = { _, p -> p.name }) { i, p -> PersonLine(p, i, late) }
+                    itemsIndexed(people, key = { _, p -> p.name }) { i, p -> PersonLine(p, i, late, asked) { haptic(false); Today.toggle(prefs, p.name) } }
                 }
             }
             ConfettiBurst(burst, Modifier.matchParentSize(), count = 10, reach = .9f)
@@ -538,7 +541,7 @@ private fun PotHero(lastCall: Long, lid: Float, enabled: Boolean, title: String,
                 label = "title"
             ) { t -> Text(t, fontFamily = Fredoka, fontWeight = FontWeight.Bold, fontSize = 24.sp, lineHeight = 27.sp, color = Color.White) }
             Text(
-                subtitle ?: tr("Toca la olla y a todos les suena", "Tap the pot and everyone's phone rings"),
+                subtitle ?: tr("Toca la olla y les suena a los que vienen", "Tap the pot to ring everyone coming"),
                 fontSize = 13.sp, lineHeight = 16.sp, fontWeight = FontWeight.SemiBold,
                 color = if (subtitle != null) Color(0xFFFFB3C1) else Color.White.copy(alpha = .8f)
             )
@@ -573,22 +576,35 @@ private fun ActionTile(
 }
 
 @Composable
-private fun PersonLine(p: Person, i: Int, late: Boolean) {
+private fun PersonLine(p: Person, i: Int, late: Boolean, asked: Boolean, onToggle: () -> Unit) {
     val palette = listOf(Pal.Lavender, Pal.Teal, Pal.Pink, Pal.Butter)
     Row(
         Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(Pal.Surface2.copy(alpha = .55f)).padding(horizontal = 8.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        FaceAvatar(palette[i % 4], if (p.reply == Reply.NO || p.eat == Eat.NO) Mood.SLEEPY else Mood.HAPPY, 32.dp)
+        FaceAvatar(palette[i % 4], if (p.reply == Reply.NO || p.skip) Mood.SLEEPY else Mood.HAPPY, 32.dp)
         Column(Modifier.weight(1f)) {
             Text(p.name, color = Pal.Ink, fontWeight = FontWeight.ExtraBold, fontSize = 15.sp, maxLines = 1)
-            p.eat?.let { Text(it.label(), color = it.colors().second, fontSize = 12.sp, fontWeight = FontWeight.Bold) }
+            // Debajo del nombre: qué pasó con el último aviso
+            val (sub, color) = when {
+                !p.called -> null to Pal.Muted
+                p.skip && p.reply == null -> tr("No se le avisó", "Not called") to Pal.Muted
+                p.reply != null -> p.reply.status to p.reply.colors().second
+                late -> tr("No responde", "Not answering") to Color(0xFFFF8A8A)
+                else -> tr("Esperando…", "Waiting…") to Pal.Muted
+            }
+            sub?.let { Text(it, color = color, fontSize = 12.sp, fontWeight = FontWeight.Bold, maxLines = 1) }
         }
-        when {
-            p.reply != null -> { val (bg, fg) = p.reply.colors(); Chip(p.reply.status, bg, fg, dot = fg) }
-            p.called && late -> Chip(tr("No responde", "Not answering"), Color(0xFF4A1E2A), Color(0xFFFF8A8A))
-            p.called -> Chip(tr("Esperando…", "Waiting…"), Pal.Surface2, Pal.Muted)
+        // Estado de hoy: se toca para alternar "Viene" ⇄ "No viene"
+        val (label, bg, fg) = when {
+            p.eat != null -> Triple(if (p.eat == Eat.NO) tr("No viene", "Not coming") else if (p.eat == Eat.LATE) p.eat.label() else tr("Viene", "Coming"), p.eat.colors().first, p.eat.colors().second)
+            asked -> Triple(tr("Sin responder", "No answer"), Pal.Surface2, Pal.Muted)
+            else -> Triple(tr("Viene", "Coming"), Eat.YES.colors().first, Eat.YES.colors().second)
         }
+        Chip(
+            label, bg, fg, dot = fg,
+            modifier = Modifier.clip(CircleShape).clickable(role = androidx.compose.ui.semantics.Role.Button, onClickLabel = tr("Cambiar", "Change"), onClick = onToggle)
+        )
     }
 }
 

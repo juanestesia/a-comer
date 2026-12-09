@@ -106,7 +106,7 @@ class ListenerService : Service() {
 
             when (type) {
                 Msg.HI -> if (isNew && System.currentTimeMillis() - prefs.lastHiTime > 60_000) Calls.sayHi(this)
-                Msg.CALL -> if (prefs.role == Role.EATER && ageSec < MAX_CALL_AGE_SEC) {
+                Msg.CALL -> if (prefs.role == Role.EATER && ageSec < MAX_CALL_AGE_SEC && !skipsMe(msg, prefs)) {
                     prefs.lastCallerId = from
                     prefs.lastCallerName = who
                     val audio = msg.optString("a").takeIf { it.startsWith(ch.server + "/") }
@@ -118,7 +118,7 @@ class ListenerService : Service() {
                     Notifs.showConfirmation(this, who, reply)
                     CookWidget.updateAll(this)
                 }
-                Msg.SOON -> if (prefs.role == Role.EATER && ageSec < 20 * 60) {
+                Msg.SOON -> if (prefs.role == Role.EATER && ageSec < 20 * 60 && !skipsMe(msg, prefs)) {
                     Notifs.showSoon(this, who, msg.optInt("min", 10))
                 }
                 Msg.ASK -> if (prefs.role == Role.EATER && Today.isToday(o.optLong("time") * 1000)) {
@@ -162,5 +162,11 @@ class ListenerService : Service() {
             if (restart) i.action = ACTION_RESTART
             ContextCompat.startForegroundService(ctx, i)
         }
+    }
+
+    /** El chef marcó que no comes hoy: el aviso no es para ti. */
+    private fun skipsMe(msg: org.json.JSONObject, prefs: Prefs): Boolean {
+        val skip = msg.optJSONArray("skip") ?: return false
+        return (0 until skip.length()).any { skip.optString(it) == prefs.name }
     }
 }

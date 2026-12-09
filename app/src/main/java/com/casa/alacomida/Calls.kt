@@ -29,7 +29,7 @@ object Calls {
         val callId = UUID.randomUUID().toString().take(8)
         prefs.startCall(callId)
         fun send(audioUrl: String?) {
-            val msg = Msg.build(Msg.CALL, prefs, callId)
+            val msg = Msg.build(Msg.CALL, prefs, callId).put("skip", org.json.JSONArray(Today.skipped(prefs)))
             audioUrl?.let { msg.put("a", it) }
             Ntfy.publish(Channel.of(prefs), msg, retries = 1) { ok ->
                 if (!ok) prefs.lastCallTime = 0 else watch(c, callId)
@@ -47,6 +47,7 @@ object Calls {
     fun soon(ctx: Context, minutes: Int = 10, onResult: (Boolean) -> Unit) {
         val prefs = Prefs(ctx)
         val msg = Msg.build(Msg.SOON, prefs, UUID.randomUUID().toString().take(8)).put("min", minutes)
+            .put("skip", org.json.JSONArray(Today.skipped(prefs)))
         Ntfy.publish(Channel.of(prefs), msg, retries = 1) { ok ->
             if (ok) prefs.lastSoonTime = System.currentTimeMillis()
             AppEvents.bump()
@@ -96,7 +97,7 @@ object Calls {
         main.postDelayed({
             val prefs = Prefs(c)
             if (prefs.lastCallId != callId) return@postDelayed
-            val answered = prefs.confirmations.toSet()
+            val answered = prefs.confirmations.toSet() + Today.skipped(prefs)
             val missing = prefs.members.filter { it.role == Role.EATER && it.name !in answered }.map { it.name }
             if (missing.isNotEmpty()) Notifs.showNoAnswer(c, missing)
             AppEvents.bump()
