@@ -1,0 +1,124 @@
+package com.casa.alacomida
+
+import android.app.Service
+import android.content.Context
+import android.content.Intent
+import android.content.pm.ServiceInfo
+import android.os.Build
+import android.os.IBinder
+import android.util.Log
+import androidx.core.app.ServiceCompat
+import androidx.core.content.ContextCompat
+import okhttp3.Call
+import okhttp3.Request
+import org.json.JSONObject
+import java.io.IOException
+
+/**
+ * Servicio que queda corriendo (con una notificación fija) escuchando el canal de la casa.
+ * Así no necesitamos servidor propio ni Firebase.
+ */
+class ListenerService : Service() {
+
+    @Volatile private var generation = 0
+    @Volatile private var currentCall: Call? = null
+
+    override fun onBind(intent: Intent?): IBinder? = null
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        val prefs = Prefs(this)
+        if (!prefs.isConfigured) {
+            stopSelf()
+            return START_NOT_STICKY
+        }
+        Notifs.ensureChannels(this)
+        ServiceCompat.startForeground(
+            this, Notifs.ID_SERVICE, Notifs.serviceNotification(this, prefs),
+            if (Build.VERSION.SDK_INT >= 34) ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE else 0
+        )
+        if (intent?.action == ACTION_RESTART || generation == 0) startLoop()
+        return START_STICKY
+    }
+
+    override fun onDestroy() {
+        generation++
+        currentCall?.cancel()
+        AppEvents.connected.value = false
+        super.onDestroy()
+    }
+
+    private fun startLoop() {
+        val gen = ++generation
+        currentCall?.cancel()
+        Thread({ loop(gen) }, "ntfy-listener").start()
+    }
+
+    private fun alive(gen: Int) = gen == generation
+
+    private fun loop(gen: Int) {
+        var backoff = 2_000L
+        while (alive(gen)) {
+            val prefs = Prefs(this)
+            val since = prefs.lastMessageId
+            val url = "${Ntfy.BASE}/${prefs.houseCode}/json" + (since?.let { "?since=$it" } ?: "")
+            try {
+                val call = Ntfy.client.newCall(Request.Builder().url(url).build())
+                currentCall = call
+                call.execute().use { resp ->
+                    if (!resp.isSuccessful) throw IOException("HTTP ${resp.code}")
+                    AppEvents.connected.value = true
+                    backoff = 2_000L
+                    val source = resp.body!!.source()
+                    while (alive(gen)) {
+                        val line = source.readUtf8Line() ?: break
+                        handleLine(prefs, line)
+                    }
+                }
+            } catch (e: Exception) {
+                Log.w(TAG, "Conexión perdida: ${e.message}")
+            }
+            if (alive(gen)) AppEvents.connected.value = false
+            if (!alive(gen)) break
+            try { Thread.sleep(backoff) } catch (_: InterruptedException) {}
+            backoff = (backoff * 2).coerceAtMost(60_000L)
+        }
+    }
+
+    private fun handleLine(prefs: Prefs, line: String) {
+        try {
+            val o = JSONObject(line)
+            if (o.optString("event") != "message") return
+            prefs.lastMessageId = o.getString("id")
+            val ageSec = System.currentTimeMillis() / 1000 - o.optLong("time")
+            val msg = JSONObject(o.optString("message"))
+            if (msg.optString("from") == prefs.deviceId) return // es mío
+            val who = msg.optString("name", "Alguien")
+            val callId = msg.optString("id")
+            when (msg.optString("t")) {
+                Msg.CALL -> if (prefs.role == Role.EATER && ageSec < MAX_CALL_AGE_SEC) {
+                    AlarmController.start(this, who, callId)
+                }
+                Msg.ACK -> if (prefs.role == Role.COOK && callId == prefs.lastCallId) {
+                    prefs.addConfirmation(who)
+                    Notifs.showConfirmation(this, who)
+                    AppEvents.bump()
+                }
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "Mensaje ignorado: ${e.message}")
+        }
+    }
+
+    companion object {
+        private const val TAG = "ListenerService"
+        private const val ACTION_RESTART = "restart"
+        private const val MAX_CALL_AGE_SEC = 30 * 60
+
+        fun start(ctx: Context, restart: Boolean = false) {
+            if (!Prefs(ctx).isConfigured) return
+            val i = Intent(ctx, ListenerService::class.java)
+            if (restart) i.action = ACTION_RESTART
+            ContextCompat.startForegroundService(ctx, i)
+        }
+    }
+}
