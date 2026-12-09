@@ -124,7 +124,7 @@ internal fun VoiceControl(recorder: VoiceRecorder, version: Int, onChange: () ->
                 verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 RoundIcon("▶", Pal.Mint) { recorder.play() }
-                Text("Tu grito va con el llamado", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 14.sp, modifier = Modifier.weight(1f))
+                Text(tr("Tu grito va con el llamado", "Your shout goes with the call"), color = Color.White, fontWeight = FontWeight.Bold, fontSize = 14.sp, modifier = Modifier.weight(1f))
                 RoundIcon("✕", Color.White.copy(alpha = .2f), Color.White) { recorder.discard(); onChange() }
             }
             else -> Box(
@@ -147,7 +147,7 @@ internal fun VoiceControl(recorder: VoiceRecorder, version: Int, onChange: () ->
                             .clip(CircleShape).background(if (state == 1) Color.White else Pal.Coral)
                     )
                     Text(
-                        if (state == 1) "Grabando… toca para terminar" else "Grabar tu grito (5 s)",
+                        if (state == 1) tr("Grabando… toca para terminar", "Recording… tap to stop") else tr("Grabar tu grito (5 s)", "Record your shout (5 s)"),
                         color = Color.White, fontWeight = FontWeight.Bold, fontSize = 15.sp
                     )
                 }
@@ -175,7 +175,7 @@ internal fun SoonButton(lastSoon: Long) {
     var failed by remember { mutableStateOf(false) }
     val recent = lastSoon > 0 && System.currentTimeMillis() - lastSoon < 10 * 60_000
     PillButton(
-        when { sending -> "Avisando…"; failed -> "No se pudo. Reintentar"; recent -> "Avisado: falta 10 min ✓"; else -> "Avisar: falta 10 min" },
+        when { sending -> tr("Avisando…", "Calling…"); failed -> tr("No se pudo. Reintentar", "Failed. Try again"); recent -> tr("Avisado: falta 10 min ✓", "Sent: 10 min to go ✓"); else -> tr("Avisar: falta 10 min", "Send: 10 min to go") },
         Brush.linearGradient(listOf(Pal.Butter, Pal.Peach)), Pal.Dark,
         Modifier.fillMaxWidth(), height = 52.dp, fontSize = 17.sp, enabled = !sending
     ) {
@@ -202,9 +202,9 @@ internal fun AnswersList(prefs: Prefs, tick: Long, burst: Int) {
     val palette = listOf(Pal.Lavender, Pal.Teal, Pal.Pink, Pal.Butter)
 
     when {
-        lastCall == 0L && members.isEmpty() -> PersonRow("Todavía no avisaste", null, Pal.Surface2, Mood.SLEEPY)
-        lastCall == 0L -> members.forEachIndexed { i, m -> PersonRow(m.name, "En la casa" to (Pal.Surface2 to Pal.Muted), palette[i % 4], Mood.SLEEPY) }
-        answers.isEmpty() && waiting.isEmpty() -> PersonRow("Esperando respuestas…", null, Pal.Lavender, Mood.SLEEPY)
+        lastCall == 0L && members.isEmpty() -> PersonRow(tr("Todavía no avisaste", "You haven't called yet"), null, Pal.Surface2, Mood.SLEEPY)
+        lastCall == 0L -> members.forEachIndexed { i, m -> PersonRow(m.name, tr("En la casa", "In the house") to (Pal.Surface2 to Pal.Muted), palette[i % 4], Mood.SLEEPY) }
+        answers.isEmpty() && waiting.isEmpty() -> PersonRow(tr("Esperando respuestas…", "Waiting for answers…"), null, Pal.Lavender, Mood.SLEEPY)
         else -> Box {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 answers.forEachIndexed { i, a ->
@@ -220,7 +220,7 @@ internal fun AnswersList(prefs: Prefs, tick: Long, burst: Int) {
                     key("w" + m.id) {
                         PersonRow(
                             m.name,
-                            if (late) "No responde" to (Color(0xFF4A1E2A) to Color(0xFFFF8A8A)) else "Esperando…" to (Pal.Surface2 to Pal.Muted),
+                            if (late) tr("No responde", "Not answering") to (Color(0xFF4A1E2A) to Color(0xFFFF8A8A)) else tr("Esperando…", "Waiting…") to (Pal.Surface2 to Pal.Muted),
                             palette[(answers.size + i) % 4], Mood.SLEEPY, Modifier.enter(60 * (answers.size + i))
                         )
                     }
@@ -253,7 +253,7 @@ internal fun PersonRow(
 
 // ---------- Estrellas ----------
 
-internal fun fmtAvg(v: Float) = String.format(Locale("es"), "%.1f", v)
+internal fun fmtAvg(v: Float) = String.format(Lang.locale, "%.1f", v)
 
 /** Puntaje grande del cocinero con sus últimos comentarios. */
 @Composable
@@ -263,15 +263,15 @@ internal fun MyScoreCard(score: CookScore?, tick: Long) {
     LaunchedEffect(score?.count) { if ((score?.count ?: 0) > seen) burst++; seen = score?.count ?: 0 }
     Box {
         DarkCard {
-            Text("Tu cocina", fontFamily = Fredoka, fontWeight = FontWeight.SemiBold, fontSize = 21.sp, color = Pal.Ink)
+            Text(tr("Tu cocina", "Your cooking"), fontFamily = Fredoka, fontWeight = FontWeight.SemiBold, fontSize = 21.sp, color = Pal.Ink)
             if (score == null) {
-                Text("Todavía no tienes estrellas. Llegan después de cada comida.", color = Pal.Muted, fontSize = 14.sp)
+                Text(tr("Todavía no tienes estrellas. Llegan después de cada comida.", "No stars yet. They come after each meal."), color = Pal.Muted, fontSize = 14.sp)
             } else {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     Text(fmtAvg(score.avg), fontFamily = Fredoka, fontWeight = FontWeight.Bold, fontSize = 46.sp, color = Pal.Butter)
                     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         StarsRow(score.avg, 20.dp)
-                        Text("${score.count} ${if (score.count == 1) "comida puntuada" else "comidas puntuadas"}", color = Pal.Muted, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                        Text("${score.count} ${if (score.count == 1) tr("comida puntuada", "meal rated") else tr("comidas puntuadas", "meals rated")}", color = Pal.Muted, fontSize = 13.sp, fontWeight = FontWeight.Bold)
                     }
                 }
                 score.latest.forEach { CommentRow(it) }
@@ -297,7 +297,7 @@ private fun CommentRow(r: Rating) {
 
 /** Promedio de cada cocinero de la casa (lo ven todos). */
 @Composable
-internal fun ScoresCard(scores: List<CookScore>, title: String = "Cocineros de la casa") {
+internal fun ScoresCard(scores: List<CookScore>, title: String = tr("Cocineros de la casa", "House cooks")) {
     if (scores.isEmpty()) return
     DarkCard {
         Text(title, fontFamily = Fredoka, fontWeight = FontWeight.SemiBold, fontSize = 19.sp, color = Pal.Ink)
@@ -306,7 +306,7 @@ internal fun ScoresCard(scores: List<CookScore>, title: String = "Cocineros de l
                 FaceAvatar(listOf(Pal.Peach, Pal.Pink, Pal.Butter, Pal.Lavender)[i % 4], Mood.CHEF, 40.dp)
                 Column(Modifier.weight(1f)) {
                     Text(s.cookName, color = Pal.Ink, fontWeight = FontWeight.ExtraBold, fontSize = 15.sp)
-                    Text("${s.count} ${if (s.count == 1) "comida" else "comidas"}", color = Pal.Muted, fontSize = 12.sp)
+                    Text("${s.count} ${if (s.count == 1) tr("comida", "meal") else tr("comidas", "meals")}", color = Pal.Muted, fontSize = 12.sp)
                 }
                 Text(fmtAvg(s.avg), fontFamily = Fredoka, fontWeight = FontWeight.Bold, fontSize = 22.sp, color = Pal.Butter)
                 StarIcon(true, 20.dp)
@@ -318,7 +318,7 @@ internal fun ScoresCard(scores: List<CookScore>, title: String = "Cocineros de l
     }
 }
 
-private val starLabels = listOf("Toca una estrella", "Mala", "Regular", "Buena", "Muy rica", "¡Espectacular!")
+private fun starLabels() = listOf(tr("Toca una estrella", "Tap a star"), tr("Mala", "Bad"), tr("Regular", "Okay"), tr("Buena", "Good"), tr("Muy rica", "Delicious"), tr("¡Espectacular!", "Amazing!"))
 
 /** "¿Cómo estuvo la comida de X?": estrellas + comentario. */
 @Composable
@@ -337,7 +337,7 @@ internal fun RateCard(p: PendingRate, onSend: (Int, String) -> Unit, onSkip: () 
             verticalArrangement = Arrangement.spacedBy(12.dp), horizontalAlignment = Alignment.CenterHorizontally
         ) {
             Text(
-                if (sent) "¡Gracias!" else "¿Cómo estuvo la comida de ${p.cookName}?",
+                if (sent) tr("¡Gracias!", "Thanks!") else tr("¿Cómo estuvo la comida de ${p.cookName}?", "How was ${p.cookName}'s cooking?"),
                 fontFamily = Fredoka, fontWeight = FontWeight.Bold, fontSize = 22.sp, color = Pal.Ink, textAlign = TextAlign.Center
             )
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -355,10 +355,10 @@ internal fun RateCard(p: PendingRate, onSend: (Int, String) -> Unit, onSkip: () 
                     ) { StarIcon(i <= stars, 44.dp) }
                 }
             }
-            Text(starLabels[stars], color = if (stars == 0) Pal.Muted else Pal.Butter, fontWeight = FontWeight.ExtraBold, fontSize = 15.sp)
+            Text(starLabels()[stars], color = if (stars == 0) Pal.Muted else Pal.Butter, fontWeight = FontWeight.ExtraBold, fontSize = 15.sp)
             OutlinedTextField(
                 value = comment, onValueChange = { comment = it.take(140) },
-                placeholder = { Text("Un comentario (opcional)") }, enabled = !sent,
+                placeholder = { Text(tr("Un comentario (opcional)", "A comment (optional)")) }, enabled = !sent,
                 colors = OutlinedTextFieldDefaults.colors(
                     focusedBorderColor = Pal.Butter, unfocusedBorderColor = Pal.Surface2,
                     focusedTextColor = Pal.Ink, unfocusedTextColor = Pal.Ink, cursorColor = Pal.Butter,
@@ -367,11 +367,11 @@ internal fun RateCard(p: PendingRate, onSend: (Int, String) -> Unit, onSkip: () 
                 shape = RoundedCornerShape(18.dp), maxLines = 3, modifier = Modifier.fillMaxWidth()
             )
             PillButton(
-                "Enviar", Brush.linearGradient(listOf(Pal.Butter, Pal.Peach)), Pal.Dark,
+                tr("Enviar", "Send"), Brush.linearGradient(listOf(Pal.Butter, Pal.Peach)), Pal.Dark,
                 Modifier.fillMaxWidth(), height = 56.dp, enabled = stars > 0 && !sent
             ) { haptic(true); burst++; sent = true }
             if (!sent) Text(
-                "Ahora no", color = Pal.Muted, fontWeight = FontWeight.Bold, fontSize = 14.sp,
+                tr("Ahora no", "Not now"), color = Pal.Muted, fontWeight = FontWeight.Bold, fontSize = 14.sp,
                 modifier = Modifier.clip(CircleShape).clickable(role = SemRole.Button, onClick = onSkip).padding(horizontal = 16.dp, vertical = 8.dp)
             )
         }
@@ -394,7 +394,7 @@ internal fun ReplyButtons(onReply: (Reply) -> Unit) {
                 val (_, fg) = r.colors()
                 PillButton(
                     r.button, Brush.linearGradient(listOf(Color.White.copy(alpha = .14f), Color.White.copy(alpha = .10f))), fg,
-                    Modifier.weight(1f), height = 50.dp, fontSize = 16.sp
+                    Modifier.weight(1f), height = 50.dp, fontSize = if (Lang.isEn) 14.sp else 16.sp
                 ) { onReply(r) }
             }
         }

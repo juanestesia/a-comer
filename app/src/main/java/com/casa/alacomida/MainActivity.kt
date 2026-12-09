@@ -31,6 +31,8 @@ import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.clickable
+import com.journeyapps.barcodescanner.ScanContract
+import com.journeyapps.barcodescanner.ScanOptions
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.mutableIntStateOf
@@ -120,6 +122,7 @@ import androidx.compose.ui.semantics.Role as SemRole
 
 class MainActivity : ComponentActivity() {
     private val resumeTick = mutableIntStateOf(0)
+    private val invite = mutableStateOf<Invite.Data?>(null)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -127,11 +130,19 @@ class MainActivity : ComponentActivity() {
             statusBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
             navigationBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
         )
+        invite.value = Invite.parse(intent?.dataString)
         setContent {
             AppTheme {
-                Surface(Modifier.fillMaxSize(), color = Pal.Night) { AppRoot(resumeTick.intValue) }
+                Surface(Modifier.fillMaxSize(), color = Pal.Night) {
+                    AppRoot(resumeTick.intValue, invite.value) { invite.value = null }
+                }
             }
         }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        Invite.parse(intent.dataString)?.let { invite.value = it }
     }
 
     override fun onResume() {
@@ -144,14 +155,17 @@ class MainActivity : ComponentActivity() {
 }
 
 @Composable
-private fun AppRoot(resumeTick: Int) {
+private fun AppRoot(resumeTick: Int, invite: Invite.Data?, onInviteUsed: () -> Unit) {
     val ctx = LocalContext.current
     val prefs = remember { Prefs(ctx) }
     var editing by remember { mutableStateOf(!prefs.isConfigured) }
     val tick by AppEvents.tick.collectAsState()
+    LaunchedEffect(invite) { if (invite != null) editing = true }
 
     if (editing) {
-        SetupScreen(prefs, canCancel = prefs.isConfigured, onDone = { editing = false })
+        key(invite) {
+            SetupScreen(prefs, canCancel = prefs.isConfigured, invite = invite, onDone = { onInviteUsed(); editing = false })
+        }
     } else when (prefs.role) {
         Role.COOK -> CookHome(prefs, tick, resumeTick, onEdit = { editing = true })
         Role.EATER -> EaterHome(prefs, tick, resumeTick, onEdit = { editing = true })
@@ -162,13 +176,26 @@ private fun AppRoot(resumeTick: Int) {
 // ---------- Elegir rol y configurar ----------
 
 @Composable
-internal fun SetupScreen(prefs: Prefs, canCancel: Boolean, onDone: () -> Unit) {
+internal fun SetupScreen(prefs: Prefs, canCancel: Boolean, invite: Invite.Data? = null, onDone: () -> Unit) {
     val ctx = LocalContext.current
     var name by remember { mutableStateOf(prefs.name) }
     var role by remember { mutableStateOf(prefs.role) }
-    var code by remember { mutableStateOf(prefs.houseCode) }
+    var code by remember { mutableStateOf(invite?.code ?: prefs.houseCode) }
+    var server by remember { mutableStateOf(invite?.server ?: prefs.server) }
+    var advanced by remember { mutableStateOf(invite?.server != null || prefs.server != Prefs.DEFAULT_SERVER) }
+    var showQr by remember { mutableStateOf(false) }
+    var notice by remember { mutableStateOf(if (invite != null) tr("¡Invitación cargada! Completa tu nombre y rol.", "Invite loaded! Add your name and role.") else null) }
     val codeOk = Prefs.isValidCode(code)
-    val canSave = name.isNotBlank() && role != null && codeOk
+    val serverOk = Prefs.isValidServer(server)
+    val canSave = name.isNotBlank() && role != null && codeOk && serverOk
+    fun apply(d: Invite.Data?) {
+        if (d == null) { notice = tr("No encontré un código válido.", "I couldn't find a valid code."); return }
+        code = d.code
+        d.server?.let { server = it; advanced = true }
+        notice = tr("¡Listo! Código cargado.", "Done! Code loaded.")
+    }
+    val scan = rememberLauncherForActivityResult(ScanContract()) { r -> if (r.contents != null) apply(Invite.parse(r.contents)) }
+    if (showQr) InviteDialog(code, server) { showQr = false }
 
     Column(
         Modifier.fillMaxSize().background(Pal.Night)
@@ -179,18 +206,19 @@ internal fun SetupScreen(prefs: Prefs, canCancel: Boolean, onDone: () -> Unit) {
         verticalArrangement = Arrangement.spacedBy(18.dp)
     ) {
         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Text("¿Qué te toca hoy?", fontFamily = Fredoka, fontWeight = FontWeight.Bold, fontSize = 34.sp, color = Pal.Ink, lineHeight = 38.sp)
-            Text("Lo puedes cambiar cuando quieras", fontSize = 15.sp, color = Pal.Muted)
+            Text(tr("¿Qué te toca hoy?", "What's your role today?"), fontFamily = Fredoka, fontWeight = FontWeight.Bold, fontSize = 34.sp, color = Pal.Ink, lineHeight = 38.sp)
+            Text(tr("Lo puedes cambiar cuando quieras", "You can change it anytime"), fontSize = 15.sp, color = Pal.Muted)
         }
+        LanguagePicker()
 
         Row(Modifier.fillMaxWidth().enter(60), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
             RoleCard(
-                label = "COCINO", tag = "CHEF", selected = role == Role.COOK,
+                label = tr("COCINO", "I COOK"), tag = tr("CHEF", "CHEF"), selected = role == Role.COOK,
                 brush = Brush.linearGradient(listOf(Pal.Peach, Pal.Coral)), modifier = Modifier.weight(1f),
                 onClick = { role = Role.COOK }
             ) { ChefFace(Modifier.width(110.dp)) }
             RoleCard(
-                label = "COMO", tag = "HAMBRE", selected = role == Role.EATER,
+                label = tr("COMO", "I EAT"), tag = tr("HAMBRE", "HUNGRY"), selected = role == Role.EATER,
                 brush = Brush.linearGradient(listOf(Pal.Mint, Pal.Teal)), modifier = Modifier.weight(1f),
                 onClick = { role = Role.EATER }
             ) { HungryFace(Modifier.width(110.dp)) }
@@ -199,37 +227,60 @@ internal fun SetupScreen(prefs: Prefs, canCancel: Boolean, onDone: () -> Unit) {
         DarkCard {
             OutlinedTextField(
                 value = name, onValueChange = { name = it.take(30) },
-                label = { Text("Tu nombre") }, singleLine = true,
+                label = { Text(tr("Tu nombre", "Your name")) }, singleLine = true,
                 colors = fieldColors(), shape = RoundedCornerShape(18.dp),
                 modifier = Modifier.fillMaxWidth()
             )
         }
 
         DarkCard {
-            Text("Código de la casa", fontFamily = Fredoka, fontWeight = FontWeight.SemiBold, fontSize = 18.sp, color = Pal.Ink)
-            Text("Todos usan el mismo. Uno lo genera y se lo pasa a los demás.", fontSize = 14.sp, color = Pal.Muted)
+            Text(tr("Código de la casa", "House code"), fontFamily = Fredoka, fontWeight = FontWeight.SemiBold, fontSize = 18.sp, color = Pal.Ink)
+            Text(tr("Todos usan el mismo. Uno lo genera y se lo pasa a los demás.", "Everyone uses the same one. One person creates it and shares it."), fontSize = 14.sp, color = Pal.Muted)
             OutlinedTextField(
                 value = code, onValueChange = { code = it.trim() },
-                label = { Text("Código") }, singleLine = true,
+                label = { Text(tr("Código", "Code")) }, singleLine = true,
                 isError = code.isNotEmpty() && !codeOk,
-                supportingText = { if (code.isNotEmpty() && !codeOk) Text("Mínimo 8: letras, números, - o _") },
+                supportingText = { if (code.isNotEmpty() && !codeOk) Text(tr("Mínimo 8: letras, números, - o _", "At least 8: letters, numbers, - or _")) },
                 colors = fieldColors(), shape = RoundedCornerShape(18.dp),
                 modifier = Modifier.fillMaxWidth()
             )
+            notice?.let { Chip(it, Color(0xFF1F3B33), Pal.Mint) }
+            val flat = Brush.linearGradient(listOf(Pal.Surface2, Pal.Surface2))
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                PillButton("Generar", Brush.linearGradient(listOf(Pal.Surface2, Pal.Surface2)), Pal.Ink,
-                    Modifier.weight(1f), height = 48.dp, fontSize = 16.sp) { code = Prefs.newCode() }
-                PillButton("Compartir", Brush.linearGradient(listOf(Pal.Butter, Pal.Peach)), Pal.Dark,
-                    Modifier.weight(1f), height = 48.dp, fontSize = 16.sp, enabled = codeOk) { shareCode(ctx, code) }
+                PillButton(tr("Generar", "Create"), flat, Pal.Ink, Modifier.weight(1f), height = 48.dp, fontSize = 15.sp) { code = Prefs.newCode(); notice = null }
+                PillButton(tr("Escanear QR", "Scan QR"), flat, Pal.Ink, Modifier.weight(1.2f), height = 48.dp, fontSize = 15.sp) {
+                    scan.launch(ScanOptions().setPrompt(tr("Apunta al QR de la casa", "Point at the house QR")).setBeepEnabled(false).setOrientationLocked(true))
+                }
+                PillButton(tr("Pegar", "Paste"), flat, Pal.Ink, Modifier.weight(.9f), height = 48.dp, fontSize = 15.sp) { apply(Invite.fromClipboard(ctx)) }
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                PillButton(tr("Mostrar QR", "Show QR"), Brush.linearGradient(listOf(Pal.Lavender, Pal.Pink)), Pal.Dark,
+                    Modifier.weight(1f), height = 48.dp, fontSize = 15.sp, enabled = codeOk && serverOk) { showQr = true }
+                PillButton(tr("Compartir", "Share"), Brush.linearGradient(listOf(Pal.Butter, Pal.Peach)), Pal.Dark,
+                    Modifier.weight(1f), height = 48.dp, fontSize = 15.sp, enabled = codeOk) { Invite.shareCode(ctx, code) }
+            }
+            Text(
+                if (advanced) tr("Ocultar opciones avanzadas", "Hide advanced options") else tr("Opciones avanzadas", "Advanced options"),
+                color = Pal.Muted, fontWeight = FontWeight.Bold, fontSize = 13.sp,
+                modifier = Modifier.clip(CircleShape).clickable(role = SemRole.Button) { advanced = !advanced }.padding(vertical = 6.dp)
+            )
+            if (advanced) {
+                OutlinedTextField(
+                    value = server, onValueChange = { server = it.trim() },
+                    label = { Text(tr("Servidor ntfy", "ntfy server")) }, singleLine = true, isError = !serverOk,
+                    supportingText = { Text(if (serverOk) tr("Todos en la casa deben usar el mismo servidor", "Everyone in the house must use the same server") else tr("Debe empezar con https://", "Must start with https://")) },
+                    colors = fieldColors(), shape = RoundedCornerShape(18.dp), modifier = Modifier.fillMaxWidth()
+                )
             }
         }
 
         PillButton(
-            "Listo", Brush.linearGradient(listOf(Pal.Peach, Pal.Pink)), Pal.Dark,
+            tr("Listo", "Done"), Brush.linearGradient(listOf(Pal.Peach, Pal.Pink)), Pal.Dark,
             Modifier.fillMaxWidth(), height = 62.dp, enabled = canSave
         ) {
-            if (code != prefs.houseCode) {
+            if (code != prefs.houseCode || Prefs.normalizeServer(server) != prefs.server) {
                 prefs.houseCode = code
+                prefs.server = server
                 prefs.lastMessageId = null
                 prefs.clearMembers()
                 prefs.lastHiTime = 0
@@ -243,9 +294,30 @@ internal fun SetupScreen(prefs: Prefs, canCancel: Boolean, onDone: () -> Unit) {
         }
         if (canCancel) {
             Text(
-                "Cancelar", color = Pal.Muted, fontWeight = FontWeight.Bold, fontSize = 16.sp,
+                tr("Cancelar", "Cancel"), color = Pal.Muted, fontWeight = FontWeight.Bold, fontSize = 16.sp,
                 modifier = Modifier.align(Alignment.CenterHorizontally).clip(CircleShape)
                     .clickable(role = SemRole.Button, onClick = onDone).padding(horizontal = 20.dp, vertical = 12.dp)
+            )
+        }
+    }
+}
+
+/** Auto / Español / English. Al cambiar, se redibuja la pantalla. */
+@Composable
+private fun LanguagePicker() {
+    val ctx = LocalContext.current
+    val current = remember { Lang.current(ctx) }
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text(tr("Idioma", "Language"), color = Pal.Muted, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+        listOf(Lang.AUTO to tr("Auto", "Auto"), "es" to "Español", "en" to "English").forEach { (code, label) ->
+            val on = code == current
+            Text(
+                label, color = if (on) Pal.Dark else Pal.Ink, fontWeight = FontWeight.ExtraBold, fontSize = 13.sp,
+                modifier = Modifier.clip(CircleShape).background(if (on) Pal.Butter else Pal.Surface2)
+                    .clickable(role = SemRole.RadioButton) {
+                        if (!on) { Lang.set(ctx, code); (ctx as? android.app.Activity)?.recreate() }
+                    }
+                    .padding(horizontal = 12.dp, vertical = 7.dp)
             )
         }
     }
@@ -294,32 +366,38 @@ private fun RoleCard(
     }
 }
 
-private fun shareCode(ctx: Context, code: String) {
-    val send = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, code)
-    ctx.startActivity(Intent.createChooser(send, "Compartir código"))
-}
 
 // ---------- Encabezado común ----------
 
 @Composable
 private fun Header(name: String, tag: String, tagColor: Color, avatarColor: Color, onEdit: () -> Unit) {
     val connected by AppEvents.connected.collectAsState()
+    val ctx = LocalContext.current
+    var showQr by remember { mutableStateOf(false) }
+    if (showQr) { val p = remember { Prefs(ctx) }; InviteDialog(p.houseCode, p.server) { showQr = false } }
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
         FaceAvatar(avatarColor, Mood.HAPPY, 46.dp)
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Text("Hola, $name", fontFamily = Fredoka, fontWeight = FontWeight.SemiBold, fontSize = 21.sp, color = Color.White, maxLines = 1)
+            Text(tr("Hola, $name", "Hi, $name"), fontFamily = Fredoka, fontWeight = FontWeight.SemiBold, fontSize = 21.sp, color = Color.White, maxLines = 1)
             Chip(tag, tagColor, Pal.Dark, spaced = true)
         }
         Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Chip(
-                if (connected) "Conectado" else "Conectando…", Color.White.copy(alpha = .14f),
+                if (connected) tr("Conectado", "Connected") else tr("Conectando…", "Connecting…"), Color.White.copy(alpha = .14f),
                 if (connected) Pal.Mint else Pal.Butter, dot = if (connected) Pal.Mint else Pal.Butter
             )
-            Text(
-                "Cambiar", color = Color.White.copy(alpha = .85f), fontSize = 13.sp, fontWeight = FontWeight.Bold,
-                modifier = Modifier.clip(CircleShape).clickable(role = SemRole.Button, onClick = onEdit)
-                    .padding(horizontal = 10.dp, vertical = 6.dp)
-            )
+            Row {
+                Text(
+                    tr("Invitar", "Invite"), color = Pal.Butter, fontSize = 13.sp, fontWeight = FontWeight.Bold,
+                    modifier = Modifier.clip(CircleShape).clickable(role = SemRole.Button) { showQr = true }
+                        .padding(horizontal = 10.dp, vertical = 6.dp)
+                )
+                Text(
+                    tr("Cambiar", "Change"), color = Color.White.copy(alpha = .85f), fontSize = 13.sp, fontWeight = FontWeight.Bold,
+                    modifier = Modifier.clip(CircleShape).clickable(role = SemRole.Button, onClick = onEdit)
+                        .padding(horizontal = 10.dp, vertical = 6.dp)
+                )
+            }
         }
     }
 }
@@ -384,8 +462,8 @@ internal fun CookHome(prefs: Prefs, tick: Long, resumeTick: Int, onEdit: () -> U
             justSent = ok
             voiceVersion++
             error = when {
-                !ok -> "No se pudo enviar. ¿Hay internet?"
-                !audioOk -> "El llamado salió, pero sin tu audio."
+                !ok -> tr("No se pudo enviar. ¿Hay internet?", "Couldn't send. Are you online?")
+                !audioOk -> tr("El llamado salió, pero sin tu audio.", "The call went out, but without your audio.")
                 else -> null
             }
         }
@@ -398,7 +476,7 @@ internal fun CookHome(prefs: Prefs, tick: Long, resumeTick: Int, onEdit: () -> U
             glows = arrayOf(Glow(Pal.Coral, .9f, .05f, .75f, .55f), Glow(Pal.Pink, .05f, .8f, .65f, .40f), Glow(Pal.Peach, .5f, .55f, .55f, .22f)),
             stars = cookStars
         ) {
-            Header(prefs.name, "CHEF", Pal.Butter, Pal.Peach, onEdit)
+            Header(prefs.name, tr("CHEF", "CHEF"), Pal.Butter, Pal.Peach, onEdit)
             VSpace(28)
             Box(Modifier.size(310.dp), contentAlignment = Alignment.Center) {
                 // Onda que se expande hasta el borde al tocar
@@ -419,7 +497,7 @@ internal fun CookHome(prefs: Prefs, tick: Long, resumeTick: Int, onEdit: () -> U
                         .clip(CircleShape)
                         .background(Brush.linearGradient(listOf(Pal.Peach, Pal.Pink), start = Offset(0f, 0f), end = Offset(700f, 700f)))
                         .clickable(potPress, LocalIndication.current, enabled = !sending, role = SemRole.Button) { send() }
-                        .semantics { contentDescription = "Avisar que la comida está lista" },
+                        .semantics { contentDescription = tr("Avisar que la comida está lista", "Tell everyone dinner is ready") },
                     contentAlignment = Alignment.Center
                 ) {
                     PotCharacter(Modifier.width(190.dp).graphicsLayer { translationY = bob }, lid = lid.value)
@@ -427,7 +505,7 @@ internal fun CookHome(prefs: Prefs, tick: Long, resumeTick: Int, onEdit: () -> U
             }
             VSpace(18)
             AnimatedContent(
-                targetState = when { sending -> "Avisando…"; justSent -> "¡Avisado!"; else -> "¡Está lista la comida!" },
+                targetState = when { sending -> tr("Avisando…", "Calling…"); justSent -> tr("¡Avisado!", "Called!"); else -> tr("¡Está lista la comida!", "Dinner's ready!") },
                 transitionSpec = {
                     (fadeIn(tween(240, easing = EaseOut)) + scaleIn(tween(240, easing = EaseOut), initialScale = .88f))
                         .togetherWith(fadeOut(tween(120, easing = EaseOut)) + scaleOut(tween(120), targetScale = 1.06f))
@@ -436,23 +514,26 @@ internal fun CookHome(prefs: Prefs, tick: Long, resumeTick: Int, onEdit: () -> U
             ) { t ->
                 Text(t, fontFamily = Fredoka, fontWeight = FontWeight.Bold, fontSize = 28.sp, color = Color.White, textAlign = TextAlign.Center)
             }
-            Text("Toca la olla y a todos les suena", fontSize = 15.sp, color = Color.White.copy(alpha = .85f), fontWeight = FontWeight.SemiBold)
+            Text(tr("Toca la olla y a todos les suena", "Tap the pot and everyone's phone rings"), fontSize = 15.sp, color = Color.White.copy(alpha = .85f), fontWeight = FontWeight.SemiBold)
         }
 
         Column(Modifier.padding(22.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             error?.let { Chip(it, Color(0xFF45203A), Color(0xFFFFD9E2)) }
             VoiceControl(recorder, voiceVersion) { voiceVersion++ }
             SoonButton(lastSoon)
+            CookTodayButtons(prefs, tick)
+            MenuCard(prefs, tick)
+            EatSummary(prefs, tick)
             key(resumeTick, tick) { PermissionsSection(Role.COOK) }
 
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Text("¿Quién viene?", fontFamily = Fredoka, fontWeight = FontWeight.SemiBold, fontSize = 21.sp, color = Pal.Ink, modifier = Modifier.weight(1f))
-                if (lastCall > 0) Chip("Aviso ${formatTime(lastCall)}", Color(0xFF3D2436), Pal.Peach)
+                Text(tr("¿Quién viene?", "Who's coming?"), fontFamily = Fredoka, fontWeight = FontWeight.SemiBold, fontSize = 21.sp, color = Pal.Ink, modifier = Modifier.weight(1f))
+                if (lastCall > 0) Chip(tr("Aviso ${formatTime(lastCall)}", "Called ${formatTime(lastCall)}"), Color(0xFF3D2436), Pal.Peach)
             }
             AnswersList(prefs, tick, burst)
             VSpace(4)
             MyScoreCard(myScore, tick)
-            ScoresCard(otherScores, "Otros cocineros")
+            ScoresCard(otherScores, tr("Otros cocineros", "Other cooks"))
 
             Row(
                 Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp))
@@ -463,7 +544,7 @@ internal fun CookHome(prefs: Prefs, tick: Long, resumeTick: Int, onEdit: () -> U
                     Text("+", color = Pal.Butter, fontFamily = Fredoka, fontWeight = FontWeight.Bold, fontSize = 26.sp)
                 }
                 Text(
-                    "Suma el widget: mantén presionada la pantalla de inicio → Widgets → ¡A comer!",
+                    tr("Suma el widget: mantén presionada la pantalla de inicio → Widgets → ¡A comer!", "Add the widget: long-press your home screen → Widgets → ¡A comer!"),
                     color = Pal.Dark, fontSize = 14.sp, fontWeight = FontWeight.Bold, lineHeight = 18.sp
                 )
             }
@@ -491,22 +572,24 @@ internal fun EaterHome(prefs: Prefs, tick: Long, resumeTick: Int, onEdit: () -> 
             glows = arrayOf(Glow(Pal.Lavender, .1f, .05f, .75f, .50f), Glow(Pal.Sky, .95f, .7f, .6f, .35f), Glow(Pal.Pink, .5f, .5f, .5f, .18f)),
             stars = eaterStars, moon = Offset(.86f, .3f)
         ) {
-            Header(prefs.name, "HAMBRE", Pal.Teal, Pal.Lavender, onEdit)
+            Header(prefs.name, tr("HAMBRE", "HUNGRY"), Pal.Teal, Pal.Lavender, onEdit)
             VSpace(22)
             HungryBlob(Modifier.width(280.dp).graphicsLayer { translationY = bob })
             VSpace(14)
             Text(
-                if (ringing) "¡La comida está lista!" else "Esperando la comida…",
+                if (ringing) tr("¡La comida está lista!", "Dinner's ready!") else tr("Esperando la comida…", "Waiting for dinner…"),
                 fontFamily = Fredoka, fontWeight = FontWeight.Bold, fontSize = 28.sp, color = Color.White, textAlign = TextAlign.Center
             )
             Text(
-                "Te va a sonar aunque estés en silencio", fontSize = 15.sp,
+                tr("Te va a sonar aunque estés en silencio", "It will ring even on silent"), fontSize = 15.sp,
                 color = Color.White.copy(alpha = .85f), fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center
             )
         }
 
         Column(Modifier.padding(22.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             if (ringing) ReplyButtons { haptic(true); AlarmController.confirm(ctx, it) }
+            remember(tick) { Today.pendingAsk(prefs) }?.let { a -> key(a.id) { AskCard(a) } }
+            MenuCard(prefs, tick)
             rate?.let { p ->
                 key(p.callId) {
                     RateCard(p, onSend = { s, c -> Calls.rate(ctx, p, s, c) }, onSkip = { Calls.skipRating(ctx) })
@@ -514,10 +597,10 @@ internal fun EaterHome(prefs: Prefs, tick: Long, resumeTick: Int, onEdit: () -> 
             }
             key(resumeTick, tick) { PermissionsSection(Role.EATER) }
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                Tile("Suena en silencio y No molestar", Brush.linearGradient(listOf(Pal.Butter, Pal.Peach)), Pal.Dark, Modifier.weight(1f)) {
+                Tile(tr("Suena en silencio y No molestar", "Rings on silent and Do Not Disturb"), Brush.linearGradient(listOf(Pal.Butter, Pal.Peach)), Pal.Dark, Modifier.weight(1f)) {
                     Text("!", color = Color(0xFFC93A1E), fontFamily = Fredoka, fontWeight = FontWeight.Bold, fontSize = 24.sp)
                 }
-                Tile("Para hasta que digas “¡Voy!”", Brush.linearGradient(listOf(Pal.Mint, Pal.Teal)), Pal.Dark, Modifier.weight(1f)) {
+                Tile(tr("Para hasta que digas “¡Voy!”", "Stops when you say “Coming!”"), Brush.linearGradient(listOf(Pal.Mint, Pal.Teal)), Pal.Dark, Modifier.weight(1f)) {
                     Text("✓", color = Color(0xFF17804B), fontFamily = Fredoka, fontWeight = FontWeight.Bold, fontSize = 22.sp)
                 }
             }
@@ -543,20 +626,20 @@ private fun PermissionsSection(role: Role) {
     val items = buildList {
         if (Build.VERSION.SDK_INT >= 33 &&
             ContextCompat.checkSelfPermission(ctx, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
-        ) add(PermItem("Notificaciones", "Para poder avisarte.") { launcher.launch(Manifest.permission.POST_NOTIFICATIONS) })
+        ) add(PermItem(tr("Notificaciones", "Notifications"), tr("Para poder avisarte.", "So we can alert you.")) { launcher.launch(Manifest.permission.POST_NOTIFICATIONS) })
 
         if (!pm.isIgnoringBatteryOptimizations(pkg)) add(
-            PermItem("Batería sin restricciones", "Para que siga escuchando con la pantalla apagada.") {
+            PermItem(tr("Batería sin restricciones", "Unrestricted battery"), tr("Para que siga escuchando con la pantalla apagada.", "So it keeps listening with the screen off.")) {
                 ctx.startActivity(Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:$pkg")))
             }
         )
         if (role == Role.EATER && Build.VERSION.SDK_INT >= 34 && !nm.canUseFullScreenIntent()) add(
-            PermItem("Pantalla completa", "Para mostrar la alarma con el celu bloqueado.") {
+            PermItem(tr("Pantalla completa", "Full screen"), tr("Para mostrar la alarma con el teléfono bloqueado.", "To show the alarm on the lock screen.")) {
                 ctx.startActivity(Intent(Settings.ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT, Uri.parse("package:$pkg")))
             }
         )
         if (role == Role.EATER && !nm.isNotificationPolicyAccessGranted) add(
-            PermItem("Acceso a No molestar", "Para sonar con No molestar activado. Busca \"¡A comer!\" y actívalo.") {
+            PermItem(tr("Acceso a No molestar", "Do Not Disturb access"), tr("Para sonar con No molestar activado. Busca \"¡A comer!\" y actívalo.", "To ring with Do Not Disturb on. Find \"¡A comer!\" and turn it on.")) {
                 ctx.startActivity(Intent(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS))
             }
         )
@@ -564,7 +647,7 @@ private fun PermissionsSection(role: Role) {
     if (items.isEmpty()) return
 
     DarkCard(color = Color(0xFF3A2034)) {
-        Text("Falta activar ${items.size} cosa(s)", fontFamily = Fredoka, fontWeight = FontWeight.SemiBold, fontSize = 18.sp, color = Pal.Pink)
+        Text(tr("Falta activar ${items.size} cosa(s)", "${items.size} thing(s) left to turn on"), fontFamily = Fredoka, fontWeight = FontWeight.SemiBold, fontSize = 18.sp, color = Pal.Pink)
         items.forEach { item ->
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 Column(Modifier.weight(1f)) {
@@ -572,7 +655,7 @@ private fun PermissionsSection(role: Role) {
                     Text(item.desc, color = Pal.Muted, fontSize = 13.sp, lineHeight = 17.sp)
                 }
                 PillButton(
-                    "Activar", Brush.linearGradient(listOf(Pal.Butter, Pal.Peach)), Pal.Dark,
+                    tr("Activar", "Turn on"), Brush.linearGradient(listOf(Pal.Butter, Pal.Peach)), Pal.Dark,
                     height = 44.dp, fontSize = 15.sp, modifier = Modifier.width(96.dp)
                 ) { runCatching { item.action() } }
             }

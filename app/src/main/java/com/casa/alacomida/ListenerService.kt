@@ -60,7 +60,8 @@ class ListenerService : Service() {
         while (alive(gen)) {
             val prefs = Prefs(this)
             val since = prefs.lastMessageId
-            val url = "${Ntfy.BASE}/${prefs.houseCode}/json" + (since?.let { "?since=$it" } ?: "")
+            val ch = Channel.of(prefs)
+            val url = "${ch.server}/${ch.topic}/json" + (since?.let { "?since=$it" } ?: "")
             try {
                 val call = Ntfy.client.newCall(Request.Builder().url(url).build())
                 currentCall = call
@@ -72,7 +73,7 @@ class ListenerService : Service() {
                     val source = resp.body!!.source()
                     while (alive(gen)) {
                         val line = source.readUtf8Line() ?: break
-                        handleLine(prefs, line)
+                        handleLine(prefs, ch, line)
                     }
                 }
             } catch (e: Exception) {
@@ -85,22 +86,22 @@ class ListenerService : Service() {
         }
     }
 
-    private fun handleLine(prefs: Prefs, line: String) {
+    private fun handleLine(prefs: Prefs, ch: Channel, line: String) {
         try {
             val o = JSONObject(line)
             if (o.optString("event") != "message") return
             prefs.lastMessageId = o.getString("id")
             val ageSec = System.currentTimeMillis() / 1000 - o.optLong("time")
-            val msg = JSONObject(o.optString("message"))
+            val msg = JSONObject(Crypto.openText(ch.key, o.optString("message")) ?: return)
             val from = msg.optString("from")
             if (from == prefs.deviceId) return // es mío
-            val who = msg.optString("name", "Alguien").take(30)
+            val who = msg.optString("name", tr("Alguien", "Someone")).take(30)
             val callId = msg.optString("id")
             val type = msg.optString("t")
 
             // Cualquiera que escribe es de la casa: lo anotamos.
             val role = runCatching { Role.valueOf(msg.optString("role")) }.getOrNull()
-                ?: when (type) { Msg.CALL, Msg.SOON -> Role.COOK; Msg.ACK, Msg.RATE -> Role.EATER; else -> null }
+                ?: when (type) { Msg.CALL, Msg.SOON, Msg.ASK, Msg.MENU -> Role.COOK; Msg.ACK, Msg.RATE, Msg.EAT -> Role.EATER; else -> null }
             val isNew = role != null && prefs.upsertMember(from, who, role)
 
             when (type) {
@@ -108,7 +109,7 @@ class ListenerService : Service() {
                 Msg.CALL -> if (prefs.role == Role.EATER && ageSec < MAX_CALL_AGE_SEC) {
                     prefs.lastCallerId = from
                     prefs.lastCallerName = who
-                    val audio = msg.optString("a").takeIf { it.startsWith(Ntfy.BASE + "/") }
+                    val audio = msg.optString("a").takeIf { it.startsWith(ch.server + "/") }
                     AlarmController.start(this, who, callId, audio)
                 }
                 Msg.ACK -> if (prefs.role == Role.COOK && callId == prefs.lastCallId) {
@@ -119,6 +120,18 @@ class ListenerService : Service() {
                 }
                 Msg.SOON -> if (prefs.role == Role.EATER && ageSec < 20 * 60) {
                     Notifs.showSoon(this, who, msg.optInt("min", 10))
+                }
+                Msg.ASK -> if (prefs.role == Role.EATER && Today.isToday(o.optLong("time") * 1000)) {
+                    Today.setPendingAsk(prefs, Ask(callId, from, who, o.optLong("time") * 1000))
+                    Notifs.showAsk(this, who)
+                }
+                Msg.EAT -> if (prefs.role == Role.COOK && callId == Today.myAsk(prefs)?.first) {
+                    val e = Eat.of(msg.optString("r"))
+                    Today.addEatAnswer(prefs, who, e)
+                    Notifs.showEat(this, who, e)
+                }
+                Msg.MENU -> if (Today.isToday(o.optLong("time") * 1000)) {
+                    Today.receiveMenu(this, ch, msg, who, o.optLong("time") * 1000)
                 }
                 Msg.RATE -> {
                     val r = Rating(

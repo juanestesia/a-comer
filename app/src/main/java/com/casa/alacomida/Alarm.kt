@@ -96,7 +96,7 @@ object AlarmController {
     private fun fetchVoice(c: Context, callId: String, url: String) {
         Thread({
             val f = File(c.cacheDir, "voz-$callId.m4a")
-            val ok = Ntfy.download(url, f)
+            val ok = Ntfy.download(Channel.of(Prefs(c)), url, f)
             onMain {
                 if (!ok || currentCallId != callId) { f.delete(); return@onMain }
                 playVoice(c, f)

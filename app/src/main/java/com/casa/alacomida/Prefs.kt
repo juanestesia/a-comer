@@ -9,11 +9,14 @@ import java.util.UUID
 enum class Role { COOK, EATER }
 
 /** Respuestas rápidas del que come. */
-enum class Reply(val code: String, val button: String, val status: String) {
-    GO("go", "¡Voy!", "Viene"),
-    FIVE("5", "5 min", "En 5 min"),
-    SAVE("save", "Guárdame", "Guárdale"),
-    NO("no", "No como", "No come");
+enum class Reply(val code: String, private val es: Pair<String, String>, private val en: Pair<String, String>) {
+    GO("go", "¡Voy!" to "Viene", "Coming!" to "Coming"),
+    FIVE("5", "5 min" to "En 5 min", "5 min" to "In 5 min"),
+    SAVE("save", "Guárdame" to "Guárdale", "Save me some" to "Save a plate"),
+    NO("no", "No como" to "No come", "Not eating" to "Not eating");
+
+    val button get() = if (Lang.isEn) en.first else es.first
+    val status get() = if (Lang.isEn) en.second else es.second
 
     companion object {
         fun of(code: String?) = entries.firstOrNull { it.code == code } ?: GO
@@ -45,9 +48,15 @@ class Prefs(context: Context) {
         get() = sp.getString("code", "") ?: ""
         set(v) { sp.edit().putString("code", v).apply() }
 
+    /** Servidor ntfy (por defecto el público, gratis). */
+    var server: String
+        get() = sp.getString("server", DEFAULT_SERVER) ?: DEFAULT_SERVER
+        set(v) { sp.edit().putString("server", normalizeServer(v)).apply() }
+
+    /** Último mensaje leído (por canal: si cambia el canal, se empieza de cero). */
     var lastMessageId: String?
-        get() = sp.getString("lastMessageId", null)
-        set(v) { sp.edit().putString("lastMessageId", v).apply() }
+        get() = if (sp.getString("lastTopic", null) == Crypto.topic(houseCode) + server) sp.getString("lastMessageId", null) else null
+        set(v) { sp.edit().putString("lastMessageId", v).putString("lastTopic", Crypto.topic(houseCode) + server).apply() }
 
     var lastAlarmCallId: String?
         get() = sp.getString("lastAlarmCallId", null)
@@ -186,8 +195,17 @@ class Prefs(context: Context) {
             ).apply()
         }
 
+    // Acceso genérico para datos en JSON (pregunta del día, menú).
+    internal fun str(key: String): String? = sp.getString(key, null)
+    internal fun put(key: String, v: String?) = sp.edit().putString(key, v).apply()
+
     companion object {
+        const val DEFAULT_SERVER = "https://ntfy.sh"
         private val CODE_RE = Regex("^[A-Za-z0-9_-]{8,64}$")
+        private val SERVER_RE = Regex("^https://[A-Za-z0-9.-]+(:[0-9]{1,5})?(/[A-Za-z0-9._~/-]*)?$")
+
+        fun normalizeServer(s: String) = s.trim().trimEnd('/').ifBlank { DEFAULT_SERVER }
+        fun isValidServer(s: String) = SERVER_RE.matches(normalizeServer(s))
         fun isValidCode(code: String) = CODE_RE.matches(code)
 
         fun newCode(): String {

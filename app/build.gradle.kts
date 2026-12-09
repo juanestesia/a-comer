@@ -12,8 +12,8 @@ android {
         applicationId = "com.casa.alacomida"
         minSdk = 26
         targetSdk = 35
-        versionCode = 4
-        versionName = "1.3"
+        versionCode = 5
+        versionName = "1.4"
     }
     buildTypes {
         release { isMinifyEnabled = false }
@@ -40,6 +40,9 @@ dependencies {
     implementation("androidx.compose.material3:material3")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
+    // QR: generar (core) y escanear (embedded)
+    implementation("com.google.zxing:core:3.5.3")
+    implementation("com.journeyapps:zxing-android-embedded:4.3.0") { isTransitive = false }
 
     // Capturas de pantalla sin emulador (solo para desarrollo)
     testImplementation("junit:junit:4.13.2")

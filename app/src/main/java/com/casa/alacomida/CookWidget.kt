@@ -25,9 +25,9 @@ class CookWidget : AppWidgetProvider() {
         if (!prefs.isConfigured || prefs.role != Role.COOK) return
 
         val pending = goAsync()
-        updateAll(ctx, "Enviando…")
+        updateAll(ctx, tr("Enviando…", "Sending…"))
         Calls.call(ctx, null) { ok, _ ->
-            if (ok) updateAll(ctx) else updateAll(ctx, "❌ Sin conexión. Toca de nuevo")
+            if (ok) updateAll(ctx) else updateAll(ctx, tr("❌ Sin conexión. Toca de nuevo", "❌ Offline. Tap again"))
             pending.finish()
         }
     }
@@ -48,13 +48,13 @@ class CookWidget : AppWidgetProvider() {
             val prefs = Prefs(ctx)
             val isCook = prefs.isConfigured && prefs.role == Role.COOK
             val status = statusOverride ?: when {
-                !isCook -> "Solo para quien cocina"
-                prefs.lastCallTime == 0L -> "Toca para avisar"
+                !isCook -> tr("Solo para quien cocina", "Only for the cook")
+                prefs.lastCallTime == 0L -> tr("Toca para avisar", "Tap to call")
                 else -> {
                     val time = SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date(prefs.lastCallTime))
                     val who = prefs.answers
-                    if (who.isEmpty()) "Enviado $time · esperando…"
-                    else "Enviado $time\n" + who.joinToString(", ") { "${it.name}: ${it.reply.status.lowercase()}" }
+                    if (who.isEmpty()) tr("Enviado $time · esperando…", "Sent $time · waiting…")
+                    else tr("Enviado $time\n", "Sent $time\n") + who.joinToString(", ") { "${it.name}: ${it.reply.status.lowercase()}" }
                 }
             }
             val click = if (isCook) {
@@ -70,6 +70,7 @@ class CookWidget : AppWidgetProvider() {
             }
             return RemoteViews(ctx.packageName, R.layout.widget_cook).apply {
                 setTextViewText(R.id.widget_status, status)
+                setTextViewText(R.id.widget_title, tr("¡Está lista!", "Dinner's ready!"))
                 setOnClickPendingIntent(R.id.widget_root, click)
             }
         }

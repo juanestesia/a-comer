@@ -36,6 +36,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.TransformOrigin
 import com.casa.alacomida.ui.ConfettiBurst
+import com.casa.alacomida.ui.Chip
 import com.casa.alacomida.ui.EaseOut
 import com.casa.alacomida.ui.bouncy
 import com.casa.alacomida.ui.rememberHaptic
@@ -114,6 +115,7 @@ internal fun AlarmScreen(from: String, level: Int = 0, onConfirm: (Reply) -> Uni
     val wiggleRaw = rememberWiggle()
     val bob = rememberBob(14f, 700)
     val haptic = rememberHaptic()
+    val ctxForMenu = androidx.compose.ui.platform.LocalContext.current
     val reduce = rememberReduceMotion()
     val scope = rememberCoroutineScope()
     var answered by remember { mutableStateOf<Reply?>(null) }
@@ -150,19 +152,24 @@ internal fun AlarmScreen(from: String, level: Int = 0, onConfirm: (Reply) -> Uni
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
             Text(
-                "${from.uppercase()} TE ESTÁ LLAMANDO", color = Pal.Peach, fontSize = 15.sp,
+                tr("${from.uppercase()} TE ESTÁ LLAMANDO", "${from.uppercase()} IS CALLING YOU"), color = Pal.Peach, fontSize = 15.sp,
                 fontWeight = FontWeight.ExtraBold, letterSpacing = 1.8.sp
             )
+            val menu = remember { Today.menu(Prefs(ctxForMenu)) }
+            menu?.let {
+                VSpace(10)
+                Chip("${it.emoji}  " + tr("Hoy hay: ", "Today: ") + it.text.ifBlank { tr("sorpresa", "surprise") }, Color.White.copy(alpha = .14f), Pal.Cream)
+            }
             Spacer(Modifier.weight(.6f))
             Box(Modifier.align(Alignment.End).padding(end = 4.dp).rotate(-5f + wiggle * .6f)) {
                 Box(Modifier.align(Alignment.BottomStart).offset(x = 40.dp, y = 12.dp).size(28.dp).rotate(45f).background(Pal.Cream, RoundedCornerShape(4.dp)))
                 Box(Modifier.background(Pal.Cream, RoundedCornerShape(48.dp)).padding(horizontal = 26.dp, vertical = 14.dp)) {
                     val bubble = when (answered) {
-                        Reply.GO -> "¡ASÍ ME GUSTA!"
-                        Reply.FIVE -> "¡NI UNO MÁS!"
-                        Reply.SAVE -> "TE LO GUARDO"
-                        Reply.NO -> "¿¡CÓMO QUE NO!?"
-                        null -> listOf("¡¡A COMER!!", "¡¡A COMER YA!!", "¡¡ÚLTIMO AVISO!!")[level.coerceIn(0, 2)]
+                        Reply.GO -> tr("¡ASÍ ME GUSTA!", "THAT'S MORE LIKE IT!")
+                        Reply.FIVE -> tr("¡NI UNO MÁS!", "NOT A MINUTE MORE!")
+                        Reply.SAVE -> tr("TE LO GUARDO", "I'LL SAVE YOU SOME")
+                        Reply.NO -> tr("¿¡CÓMO QUE NO!?", "WHAT DO YOU MEAN NO?!")
+                        null -> listOf(tr("¡¡A COMER!!", "DINNER TIME!!"), tr("¡¡A COMER YA!!", "DINNER, NOW!!"), tr("¡¡ÚLTIMO AVISO!!", "LAST WARNING!!"))[level.coerceIn(0, 2)]
                     }
                     AnimatedContent(
                         targetState = bubble,
@@ -174,7 +181,7 @@ internal fun AlarmScreen(from: String, level: Int = 0, onConfirm: (Reply) -> Uni
                     ) { t ->
                         Text(
                             t, fontFamily = Fredoka, fontWeight = FontWeight.Bold,
-                            fontSize = if (t.length > 12) 30.sp else 40.sp, color = Pal.Dark
+                            fontSize = if (t.length > 16) 26.sp else if (t.length > 12) 30.sp else 40.sp, color = Pal.Dark
                         )
                     }
                 }
@@ -196,7 +203,7 @@ internal fun AlarmScreen(from: String, level: Int = 0, onConfirm: (Reply) -> Uni
             Spacer(Modifier.weight(1f))
             ReplyButtons(::confirm)
             VSpace(12)
-            Text("Sigue sonando hasta que respondas", color = Pal.Peach, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+            Text(tr("Sigue sonando hasta que respondas", "It keeps ringing until you answer"), color = Pal.Peach, fontSize = 13.sp, fontWeight = FontWeight.Bold)
         }
     }
 }

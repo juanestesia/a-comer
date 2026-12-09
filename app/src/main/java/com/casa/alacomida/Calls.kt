@@ -31,7 +31,7 @@ object Calls {
         fun send(audioUrl: String?) {
             val msg = Msg.build(Msg.CALL, prefs, callId)
             audioUrl?.let { msg.put("a", it) }
-            Ntfy.publish(prefs.houseCode, msg, retries = 1) { ok ->
+            Ntfy.publish(Channel.of(prefs), msg, retries = 1) { ok ->
                 if (!ok) prefs.lastCallTime = 0 else watch(c, callId)
                 CookWidget.updateAll(c)
                 AppEvents.bump()
@@ -39,7 +39,7 @@ object Calls {
             }
         }
         if (audio != null && audio.exists()) {
-            Ntfy.upload(prefs.houseCode, audio) { url -> audio.delete(); send(url) }
+            Ntfy.upload(Channel.of(prefs), audio) { url -> audio.delete(); send(url) }
         } else send(null)
     }
 
@@ -47,7 +47,7 @@ object Calls {
     fun soon(ctx: Context, minutes: Int = 10, onResult: (Boolean) -> Unit) {
         val prefs = Prefs(ctx)
         val msg = Msg.build(Msg.SOON, prefs, UUID.randomUUID().toString().take(8)).put("min", minutes)
-        Ntfy.publish(prefs.houseCode, msg, retries = 1) { ok ->
+        Ntfy.publish(Channel.of(prefs), msg, retries = 1) { ok ->
             if (ok) prefs.lastSoonTime = System.currentTimeMillis()
             AppEvents.bump()
             onResult(ok)
@@ -58,7 +58,7 @@ object Calls {
     fun answer(ctx: Context, callId: String, reply: Reply) {
         val c = ctx.applicationContext
         val prefs = Prefs(c)
-        Ntfy.publish(prefs.houseCode, Msg.build(Msg.ACK, prefs, callId).put("r", reply.code), retries = 6)
+        Ntfy.publish(Channel.of(prefs), Msg.build(Msg.ACK, prefs, callId).put("r", reply.code), retries = 6)
         if (reply != Reply.NO && prefs.lastCallerId.isNotBlank()) {
             val due = System.currentTimeMillis() + RATE_AFTER_MS
             prefs.pendingRate = PendingRate(prefs.lastCallerId, prefs.lastCallerName, callId, due)
@@ -74,7 +74,7 @@ object Calls {
         prefs.addRating(Rating(p.cookId, p.cookName, prefs.deviceId, prefs.name, stars, comment.trim(), p.callId, System.currentTimeMillis()))
         prefs.pendingRate = null
         Notifs.cancelRatePrompt(ctx)
-        Ntfy.publish(prefs.houseCode, msg, retries = 6)
+        Ntfy.publish(Channel.of(prefs), msg, retries = 6)
         AppEvents.bump()
     }
 
@@ -88,7 +88,7 @@ object Calls {
     fun sayHi(ctx: Context) {
         val prefs = Prefs(ctx)
         prefs.lastHiTime = System.currentTimeMillis()
-        Ntfy.publish(prefs.houseCode, Msg.build(Msg.HI, prefs, ""), retries = 2)
+        Ntfy.publish(Channel.of(prefs), Msg.build(Msg.HI, prefs, ""), retries = 2)
     }
 
     /** A los 3 minutos, avisa al cocinero quién no respondió. */

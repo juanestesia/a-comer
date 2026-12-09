@@ -29,6 +29,9 @@ object Msg {
     const val HI = "hi"       // "estoy en la casa" (+ "role")
     const val SOON = "soon"   // "falta poco" (+ "min")
     const val RATE = "rate"   // estrellas al cocinero (+ "cook", "cookName", "s", "c")
+    const val ASK = "ask"     // "¿quién come hoy?"
+    const val EAT = "eat"     // respuesta (+ "r": Eat.code)
+    const val MENU = "menu"   // menú del día (+ "e" emoji, "x" texto, "p" url de foto)
 
     fun build(type: String, prefs: Prefs, callId: String): JSONObject = JSONObject()
         .put("t", type)
@@ -38,9 +41,11 @@ object Msg {
         .put("role", prefs.role?.name ?: "")
 }
 
-/** ntfy.sh hace de "buzón" gratuito: publicamos y escuchamos en el canal = código de la casa. */
+/**
+ * ntfy hace de "buzón" gratuito: publicamos y escuchamos en el canal de la casa.
+ * Todo va cifrado con la clave de la casa (ver [Crypto]).
+ */
 object Ntfy {
-    const val BASE = "https://ntfy.sh"
     private val main = Handler(Looper.getMainLooper())
 
     val client: OkHttpClient = OkHttpClient.Builder()
@@ -52,11 +57,13 @@ object Ntfy {
      * Sube un archivo (el audio) como adjunto a un canal aparte y devuelve su URL.
      * ntfy.sh lo borra solo a las pocas horas.
      */
-    fun upload(topic: String, file: java.io.File, onResult: (String?) -> Unit) {
+    fun upload(ch: Channel, file: java.io.File, onResult: (String?) -> Unit) {
+        val sealed = runCatching { Crypto.seal(ch.key, file.readBytes()) }.getOrNull()
+            ?: return main.post { onResult(null) }.let { }
         val req = Request.Builder()
-            .url("$BASE/$topic-voz")
-            .put(file.readBytes().toRequestBody("audio/mp4".toMediaType()))
-            .header("Filename", "voz.m4a")
+            .url("${ch.server}/${ch.topic}-adj")
+            .put(sealed.toRequestBody("application/octet-stream".toMediaType()))
+            .header("Filename", "a.bin")
             .build()
         client.newCall(req).enqueue(object : Callback {
             override fun onFailure(call: Call, e: IOException) { main.post { onResult(null) } }
@@ -70,20 +77,26 @@ object Ntfy {
         })
     }
 
-    /** Descarga un archivo (bloqueante; usar fuera del hilo principal). */
-    fun download(url: String, dest: java.io.File): Boolean = runCatching {
-        val c = client.newBuilder().readTimeout(10, TimeUnit.SECONDS).callTimeout(12, TimeUnit.SECONDS).build()
-        c.newCall(Request.Builder().url(url).build()).execute().use { r ->
+    /** Descarga y descifra un adjunto (bloqueante; usar fuera del hilo principal). */
+    fun download(ch: Channel, url: String, dest: java.io.File, maxBytes: Int = 3_000_000): Boolean = runCatching {
+        if (!url.startsWith(ch.server + "/")) return false
+        val c = client.newBuilder().readTimeout(10, TimeUnit.SECONDS).callTimeout(15, TimeUnit.SECONDS).build()
+        val bytes = c.newCall(Request.Builder().url(url).build()).execute().use { r ->
             if (!r.isSuccessful) return false
-            dest.outputStream().use { out -> r.body!!.byteStream().copyTo(out) }
+            val b = r.body!!.bytes()
+            if (b.size > maxBytes) return false
+            b
         }
-        dest.length() in 1..2_000_000
+        val plain = Crypto.open(ch.key, bytes) ?: return false
+        dest.writeBytes(plain)
+        true
     }.getOrDefault(false)
 
-    fun publish(topic: String, payload: JSONObject, retries: Int = 0, onResult: ((Boolean) -> Unit)? = null) {
+    fun publish(ch: Channel, payload: JSONObject, retries: Int = 0, onResult: ((Boolean) -> Unit)? = null) {
+        val body = Crypto.sealText(ch.key, payload.toString())
         val req = Request.Builder()
-            .url("$BASE/$topic")
-            .post(payload.toString().toRequestBody("text/plain; charset=utf-8".toMediaType()))
+            .url("${ch.server}/${ch.topic}")
+            .post(body.toRequestBody("text/plain; charset=utf-8".toMediaType()))
             .build()
         client.newCall(req).enqueue(object : Callback {
             override fun onFailure(call: Call, e: IOException) = fail()
@@ -92,7 +105,7 @@ object Ntfy {
                 if (ok) done(true) else fail()
             }
             private fun fail() {
-                if (retries > 0) main.postDelayed({ publish(topic, payload, retries - 1, onResult) }, 5_000)
+                if (retries > 0) main.postDelayed({ publish(ch, payload, retries - 1, onResult) }, 5_000)
                 else done(false)
             }
             private fun done(ok: Boolean) {

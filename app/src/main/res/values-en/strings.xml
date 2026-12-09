@@ -1,0 +1,5 @@
+<resources>
+    <string name="widget_desc">Tell everyone dinner is ready with one tap</string>
+    <string name="widget_title">Dinner\'s ready!</string>
+    <string name="widget_tap">Tap to call</string>
+</resources>
