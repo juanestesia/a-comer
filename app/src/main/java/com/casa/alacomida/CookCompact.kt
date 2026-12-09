@@ -399,12 +399,12 @@ internal fun Raised(
 /**
  * Olla con invitación a tocar. Un solo ciclo de 2,4 s coordina todo:
  * el dedito aprieta (rápido, ease-out), la olla cede un poco y el halo "late" en ese mismo instante.
- * Después de avisar queda solo una respiración lenta del halo.
+ * Mientras envía o graba, el dedito se esconde y el halo solo respira.
  */
 @Composable
 private fun PotHero(lastCall: Long, lid: Float, enabled: Boolean, title: String, subtitle: String?, onClick: () -> Unit) {
     val reduce = rememberReduceMotion()
-    val invite = lastCall == 0L
+    val invite = enabled   // siempre invita a tocar, salvo mientras envía o graba
     val bob = rememberBob(6f)
     val loop = rememberInfiniteTransition(label = "invite")
     // 0 = reposo, 1 = dedo abajo. Baja en 140 ms, sostiene 80 ms, suelta en 280 ms.
