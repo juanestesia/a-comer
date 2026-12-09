@@ -101,6 +101,7 @@ class ListenerService : Service() {
                 Msg.ACK -> if (prefs.role == Role.COOK && callId == prefs.lastCallId) {
                     prefs.addConfirmation(who)
                     Notifs.showConfirmation(this, who)
+                    CookWidget.updateAll(this)
                     AppEvents.bump()
                 }
             }

@@ -1,3 +1,4 @@
 <resources>
     <string name="app_name">¡A comer!</string>
+    <string name="widget_desc">Avisá que la comida está lista con un toque</string>
 </resources>

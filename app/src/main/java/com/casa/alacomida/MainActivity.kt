@@ -85,6 +85,7 @@ class MainActivity : ComponentActivity() {
         super.onResume()
         Notifs.ensureChannels(this)
         ListenerService.start(this)
+        CookWidget.updateAll(this)
         resumeTick.intValue++
     }
 }
@@ -156,6 +157,7 @@ private fun SetupScreen(prefs: Prefs, canCancel: Boolean, onDone: () -> Unit) {
                 prefs.name = name.trim()
                 prefs.role = role
                 ListenerService.start(ctx, restart = true)
+                CookWidget.updateAll(ctx)
                 onDone()
             },
             enabled = name.isNotBlank() && role != null && codeOk,
@@ -185,7 +187,7 @@ private fun RoleCard(emoji: String, title: String, subtitle: String, selected: B
 
 private fun shareCode(ctx: Context, code: String) {
     val send = Intent(Intent.ACTION_SEND).setType("text/plain")
-        .putExtra(Intent.EXTRA_TEXT, "Código de la casa para la app ¡A comer!: $code")
+        .putExtra(Intent.EXTRA_TEXT, code)
     ctx.startActivity(Intent.createChooser(send, "Compartir código"))
 }
 
@@ -217,6 +219,7 @@ private fun HomeScreen(prefs: Prefs, resumeTick: Int, tick: Long, onEdit: () -> 
 
 @Composable
 private fun CookPanel(prefs: Prefs, tick: Long) {
+    val ctx = LocalContext.current
     var sending by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     val confirmations = remember(tick, sending) { prefs.confirmations }
@@ -234,6 +237,7 @@ private fun CookPanel(prefs: Prefs, tick: Long) {
                     prefs.lastCallTime = 0
                     error = "❌ No se pudo enviar. ¿Hay internet?"
                 }
+                CookWidget.updateAll(ctx)
                 AppEvents.bump()
             }
         },
@@ -249,6 +253,11 @@ private fun CookPanel(prefs: Prefs, tick: Long) {
     }
 
     error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+
+    Text(
+        "💡 Tip: mantené apretada la pantalla de inicio → Widgets → \"¡A comer!\" para avisar sin abrir la app.",
+        style = MaterialTheme.typography.bodySmall
+    )
 
     if (lastCall > 0) {
         Card(Modifier.fillMaxWidth()) {
