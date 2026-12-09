@@ -71,7 +71,7 @@ class ScreenshotTest {
 
     @Test fun rolAlAbrir() {
         val p = prefs(Role.COOK, "Mamá")
-        shot("0-rol-al-abrir") { RolePickScreen(p) {} }
+        shot("0-rol-al-abrir") { SetupScreen(p, canCancel = false) {} }
     }
 
     @Test fun chefCompacto() {

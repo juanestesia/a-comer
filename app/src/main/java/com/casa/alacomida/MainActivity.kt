@@ -78,6 +78,7 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -160,22 +161,23 @@ class MainActivity : ComponentActivity() {
 private fun AppRoot(resumeTick: Int, invite: Invite.Data?, onInviteUsed: () -> Unit) {
     val ctx = LocalContext.current
     val prefs = remember { Prefs(ctx) }
-    var editing by remember { mutableStateOf(!prefs.isConfigured) }
-    // Al abrir la app (no al volver de otra pantalla) se pregunta el rol.
-    var pickRole by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(prefs.isConfigured && invite == null) }
+    // Al abrir la app siempre se muestra "¿Qué te toca hoy?". Es saveable para que
+    // al cambiar el idioma (la actividad se recrea) no salte a la pantalla del rol.
+    var editing by rememberSaveable { mutableStateOf(true) }
+    var fromMenu by rememberSaveable { mutableStateOf(false) }
     val tick by AppEvents.tick.collectAsState()
-    LaunchedEffect(invite) { if (invite != null) { editing = true; pickRole = false } }
+    LaunchedEffect(invite) { if (invite != null) editing = true }
 
-    if (pickRole && !editing) {
-        RolePickScreen(prefs) { pickRole = false }
-    } else if (editing) {
+    if (editing || prefs.role == null || !prefs.isConfigured) {
         key(invite) {
-            SetupScreen(prefs, canCancel = prefs.isConfigured, invite = invite, onDone = { onInviteUsed(); editing = false })
+            SetupScreen(
+                prefs, canCancel = fromMenu && prefs.isConfigured, invite = invite,
+                onDone = { onInviteUsed(); editing = false; fromMenu = false }
+            )
         }
     } else when (prefs.role) {
-        Role.COOK -> CookHome(prefs, tick, resumeTick, onEdit = { editing = true })
-        Role.EATER -> EaterHome(prefs, tick, resumeTick, onEdit = { editing = true })
-        null -> SetupScreen(prefs, canCancel = false, onDone = { editing = false })
+        Role.COOK -> CookHome(prefs, tick, resumeTick, onEdit = { fromMenu = true; editing = true })
+        else -> EaterHome(prefs, tick, resumeTick, onEdit = { fromMenu = true; editing = true })
     }
 }
 
@@ -184,11 +186,11 @@ private fun AppRoot(resumeTick: Int, invite: Invite.Data?, onInviteUsed: () -> U
 @Composable
 internal fun SetupScreen(prefs: Prefs, canCancel: Boolean, invite: Invite.Data? = null, onDone: () -> Unit) {
     val ctx = LocalContext.current
-    var name by remember { mutableStateOf(prefs.name) }
-    var role by remember { mutableStateOf(prefs.role) }
-    var code by remember { mutableStateOf(invite?.code ?: prefs.houseCode) }
-    var server by remember { mutableStateOf(invite?.server ?: prefs.server) }
-    var advanced by remember { mutableStateOf(invite?.server != null || prefs.server != Prefs.DEFAULT_SERVER) }
+    var name by rememberSaveable { mutableStateOf(prefs.name) }
+    var role by rememberSaveable { mutableStateOf(prefs.role) }
+    var code by rememberSaveable { mutableStateOf(invite?.code ?: prefs.houseCode) }
+    var server by rememberSaveable { mutableStateOf(invite?.server ?: prefs.server) }
+    var advanced by rememberSaveable { mutableStateOf(invite?.server != null || prefs.server != Prefs.DEFAULT_SERVER) }
     var showQr by remember { mutableStateOf(false) }
     var notice by remember { mutableStateOf(if (invite != null) tr("¡Invitación cargada! Completa tu nombre y rol.", "Invite loaded! Add your name and role.") else null) }
     val codeOk = Prefs.isValidCode(code)
@@ -203,31 +205,32 @@ internal fun SetupScreen(prefs: Prefs, canCancel: Boolean, invite: Invite.Data? 
     val scan = rememberLauncherForActivityResult(ScanContract()) { r -> if (r.contents != null) apply(Invite.parse(r.contents)) }
     if (showQr) InviteDialog(code, server) { showQr = false }
 
+    // Pantalla compacta: entra completa sin scrollear (el scroll queda solo por si aparece el teclado).
     Column(
         Modifier.fillMaxSize().background(Pal.Night)
             .glows(Glow(Pal.Pink, .95f, .02f, .8f, .30f), Glow(Pal.Lavender, 0f, .55f, .75f, .25f))
-            .verticalScroll(rememberScrollState())
             .statusBarsPadding().navigationBarsPadding().imePadding()
-            .padding(horizontal = 22.dp, vertical = 24.dp),
-        verticalArrangement = Arrangement.spacedBy(18.dp)
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 20.dp, vertical = 14.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Text(tr("¿Qué te toca hoy?", "What's your role today?"), fontFamily = Fredoka, fontWeight = FontWeight.Bold, fontSize = 34.sp, color = Pal.Ink, lineHeight = 38.sp)
-            Text(tr("Lo puedes cambiar cuando quieras", "You can change it anytime"), fontSize = 15.sp, color = Pal.Muted)
+        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            if (prefs.name.isNotBlank()) Text(tr("Hola, ${prefs.name}", "Hi, ${prefs.name}"), fontSize = 14.sp, color = Pal.Muted, fontWeight = FontWeight.Bold)
+            Text(tr("¿Qué te toca hoy?", "What's your role today?"), fontFamily = Fredoka, fontWeight = FontWeight.Bold, fontSize = 28.sp, color = Pal.Ink, lineHeight = 32.sp)
         }
         LanguagePicker()
 
-        Row(Modifier.fillMaxWidth().enter(60), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+        Row(Modifier.fillMaxWidth().enter(60), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             RoleCard(
-                label = tr("COCINO", "I COOK"), tag = tr("CHEF", "CHEF"), selected = role == Role.COOK,
+                label = tr("YO COCINO", "I COOK"), tag = tr("CHEF", "CHEF"), selected = role == Role.COOK,
                 brush = Brush.linearGradient(listOf(Pal.Peach, Pal.Coral)), modifier = Modifier.weight(1f),
                 onClick = { role = Role.COOK }
-            ) { ChefFace(Modifier.width(110.dp)) }
+            ) { ChefFace(Modifier.width(74.dp)) }
             RoleCard(
-                label = tr("COMO", "I EAT"), tag = tr("HAMBRE", "HUNGRY"), selected = role == Role.EATER,
+                label = tr("YO COMO", "I EAT"), tag = tr("HAMBRIENTO", "HUNGRY"), selected = role == Role.EATER,
                 brush = Brush.linearGradient(listOf(Pal.Mint, Pal.Teal)), modifier = Modifier.weight(1f),
                 onClick = { role = Role.EATER }
-            ) { HungryFace(Modifier.width(110.dp)) }
+            ) { HungryFace(Modifier.width(74.dp)) }
         }
 
         DarkCard {
@@ -237,38 +240,33 @@ internal fun SetupScreen(prefs: Prefs, canCancel: Boolean, invite: Invite.Data? 
                 colors = fieldColors(), shape = RoundedCornerShape(18.dp),
                 modifier = Modifier.fillMaxWidth()
             )
-        }
-
-        DarkCard {
-            Text(tr("Código de la casa", "House code"), fontFamily = Fredoka, fontWeight = FontWeight.SemiBold, fontSize = 18.sp, color = Pal.Ink)
-            Text(tr("Todos usan el mismo. Uno lo genera y se lo pasa a los demás.", "Everyone uses the same one. One person creates it and shares it."), fontSize = 14.sp, color = Pal.Muted)
             OutlinedTextField(
                 value = code, onValueChange = { code = it.trim() },
-                label = { Text(tr("Código", "Code")) }, singleLine = true,
+                label = { Text(tr("Código de la casa", "House code")) }, singleLine = true,
                 isError = code.isNotEmpty() && !codeOk,
-                supportingText = { if (code.isNotEmpty() && !codeOk) Text(tr("Mínimo 8: letras, números, - o _", "At least 8: letters, numbers, - or _")) },
+                supportingText = if (code.isNotEmpty() && !codeOk) { { Text(tr("Mínimo 8: letras, números, - o _", "At least 8: letters, numbers, - or _")) } } else null,
                 colors = fieldColors(), shape = RoundedCornerShape(18.dp),
                 modifier = Modifier.fillMaxWidth()
             )
             notice?.let { Chip(it, Color(0xFF1F3B33), Pal.Mint) }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                PillButton(tr("Mostrar QR", "Show QR"), Brush.linearGradient(listOf(Pal.Lavender, Pal.Pink)), Pal.Dark,
+                    Modifier.weight(1f), height = 46.dp, fontSize = 15.sp, enabled = codeOk && serverOk) { showQr = true }
+                PillButton(tr("Compartir", "Share"), Brush.linearGradient(listOf(Pal.Butter, Pal.Peach)), Pal.Dark,
+                    Modifier.weight(1f), height = 46.dp, fontSize = 15.sp, enabled = codeOk) { Invite.shareCode(ctx, code) }
+            }
             val flat = Brush.linearGradient(listOf(Pal.Surface2, Pal.Surface2))
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                PillButton(tr("Generar", "Create"), flat, Pal.Ink, Modifier.weight(1f), height = 48.dp, fontSize = 15.sp) { code = Prefs.newCode(); notice = null }
-                PillButton(tr("Escanear QR", "Scan QR"), flat, Pal.Ink, Modifier.weight(1.2f), height = 48.dp, fontSize = 15.sp) {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                PillButton(tr("Escanear QR", "Scan QR"), flat, Pal.Ink, Modifier.weight(1f), height = 40.dp, fontSize = 12.sp) {
                     scan.launch(ScanOptions().setPrompt(tr("Apunta al QR de la casa", "Point at the house QR")).setBeepEnabled(false).setOrientationLocked(true))
                 }
-                PillButton(tr("Pegar", "Paste"), flat, Pal.Ink, Modifier.weight(.9f), height = 48.dp, fontSize = 15.sp) { apply(Invite.fromClipboard(ctx)) }
-            }
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                PillButton(tr("Mostrar QR", "Show QR"), Brush.linearGradient(listOf(Pal.Lavender, Pal.Pink)), Pal.Dark,
-                    Modifier.weight(1f), height = 48.dp, fontSize = 15.sp, enabled = codeOk && serverOk) { showQr = true }
-                PillButton(tr("Compartir", "Share"), Brush.linearGradient(listOf(Pal.Butter, Pal.Peach)), Pal.Dark,
-                    Modifier.weight(1f), height = 48.dp, fontSize = 15.sp, enabled = codeOk) { Invite.shareCode(ctx, code) }
+                PillButton(tr("Pegar código", "Paste code"), flat, Pal.Ink, Modifier.weight(1f), height = 40.dp, fontSize = 12.sp) { apply(Invite.fromClipboard(ctx)) }
+                PillButton(tr("Nuevo código", "New code"), flat, Pal.Ink, Modifier.weight(1f), height = 40.dp, fontSize = 12.sp) { code = Prefs.newCode(); notice = null }
             }
             Text(
                 if (advanced) tr("Ocultar opciones avanzadas", "Hide advanced options") else tr("Opciones avanzadas", "Advanced options"),
-                color = Pal.Muted, fontWeight = FontWeight.Bold, fontSize = 13.sp,
-                modifier = Modifier.clip(CircleShape).clickable(role = SemRole.Button) { advanced = !advanced }.padding(vertical = 6.dp)
+                color = Pal.Muted, fontWeight = FontWeight.Bold, fontSize = 12.sp,
+                modifier = Modifier.clip(CircleShape).clickable(role = SemRole.Button) { advanced = !advanced }.padding(vertical = 2.dp)
             )
             if (advanced) {
                 OutlinedTextField(
@@ -281,8 +279,13 @@ internal fun SetupScreen(prefs: Prefs, canCancel: Boolean, invite: Invite.Data? 
         }
 
         PillButton(
-            tr("Listo", "Done"), Brush.linearGradient(listOf(Pal.Peach, Pal.Pink)), Pal.Dark,
-            Modifier.fillMaxWidth(), height = 62.dp, enabled = canSave
+            when {
+                !prefs.isConfigured || canCancel -> tr("Listo", "Done")
+                role == Role.COOK -> tr("Entrar a cocinar", "Start cooking")
+                else -> tr("Entrar a comer", "Let's eat")
+            },
+            Brush.linearGradient(listOf(Pal.Peach, Pal.Pink)), Pal.Dark,
+            Modifier.fillMaxWidth(), height = 56.dp, enabled = canSave
         ) {
             if (code != prefs.houseCode || Prefs.normalizeServer(server) != prefs.server) {
                 prefs.houseCode = code
@@ -300,9 +303,9 @@ internal fun SetupScreen(prefs: Prefs, canCancel: Boolean, invite: Invite.Data? 
         }
         if (canCancel) {
             Text(
-                tr("Cancelar", "Cancel"), color = Pal.Muted, fontWeight = FontWeight.Bold, fontSize = 16.sp,
+                tr("Cancelar", "Cancel"), color = Pal.Muted, fontWeight = FontWeight.Bold, fontSize = 15.sp,
                 modifier = Modifier.align(Alignment.CenterHorizontally).clip(CircleShape)
-                    .clickable(role = SemRole.Button, onClick = onDone).padding(horizontal = 20.dp, vertical = 12.dp)
+                    .clickable(role = SemRole.Button, onClick = onDone).padding(horizontal = 20.dp, vertical = 6.dp)
             )
         }
     }
@@ -336,51 +339,6 @@ private fun fieldColors() = OutlinedTextFieldDefaults.colors(
     focusedTextColor = Pal.Ink, unfocusedTextColor = Pal.Ink, cursorColor = Pal.Peach,
 )
 
-/** Pantalla rápida al abrir: un toque y entras como chef o comensal. */
-@Composable
-internal fun RolePickScreen(prefs: Prefs, onDone: () -> Unit) {
-    val ctx = LocalContext.current
-    val haptic = rememberHaptic()
-    fun pick(r: Role) {
-        haptic(true)
-        if (prefs.role != r) {
-            prefs.role = r
-            prefs.lastHiTime = 0
-            ListenerService.start(ctx, restart = true)
-            CookWidget.updateAll(ctx)
-        }
-        onDone()
-    }
-    Column(
-        Modifier.fillMaxSize().background(Pal.Night)
-            .glows(Glow(Pal.Pink, .95f, .02f, .8f, .30f), Glow(Pal.Lavender, 0f, .55f, .75f, .25f))
-            .statusBarsPadding().navigationBarsPadding()
-            .padding(horizontal = 22.dp, vertical = 24.dp),
-        verticalArrangement = Arrangement.spacedBy(18.dp)
-    ) {
-        Text(tr("Hola, ${prefs.name}", "Hi, ${prefs.name}"), fontSize = 17.sp, color = Pal.Muted, fontWeight = FontWeight.Bold)
-        Text(tr("¿Qué te toca hoy?", "What's your role today?"), fontFamily = Fredoka, fontWeight = FontWeight.Bold, fontSize = 34.sp, color = Pal.Ink, lineHeight = 38.sp)
-        Spacer(Modifier.weight(.3f))
-        Row(Modifier.fillMaxWidth().enter(60), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-            RoleCard(
-                label = tr("COCINO", "I COOK"), tag = tr("CHEF", "CHEF"), selected = true,
-                brush = Brush.linearGradient(listOf(Pal.Peach, Pal.Coral)), modifier = Modifier.weight(1f),
-                onClick = { pick(Role.COOK) }
-            ) { ChefFace(Modifier.width(110.dp)) }
-            RoleCard(
-                label = tr("COMO", "I EAT"), tag = tr("HAMBRE", "HUNGRY"), selected = true,
-                brush = Brush.linearGradient(listOf(Pal.Mint, Pal.Teal)), modifier = Modifier.weight(1f),
-                onClick = { pick(Role.EATER) }
-            ) { HungryFace(Modifier.width(110.dp)) }
-        }
-        Text(
-            tr("Toca una para entrar", "Tap one to continue"), fontSize = 15.sp, color = Pal.Muted,
-            modifier = Modifier.align(Alignment.CenterHorizontally)
-        )
-        Spacer(Modifier.weight(1f))
-    }
-}
-
 @Composable
 private fun RoleCard(
     label: String, tag: String, selected: Boolean, brush: Brush, modifier: Modifier,
@@ -396,24 +354,24 @@ private fun RoleCard(
     val press = remember { MutableInteractionSource() }
     val haptic = rememberHaptic()
     Column(
-        modifier.height(270.dp)
+        modifier.height(150.dp)
             .pressScale(press, .95f)
             .graphicsLayer { scaleX = scale; scaleY = scale; alpha = fade }
             .clip(RoundedCornerShape(28.dp))
             .background(brush)
             .border(if (selected) 4.dp else 0.dp, if (selected) Color.White else Color.Transparent, RoundedCornerShape(28.dp))
             .selectable(selected, press, LocalIndication.current, role = SemRole.RadioButton) { haptic(false); onClick() }
-            .padding(vertical = 16.dp, horizontal = 8.dp),
+            .padding(vertical = 10.dp, horizontal = 8.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.SpaceBetween
     ) {
         Text(label, fontFamily = Fredoka, fontWeight = FontWeight.SemiBold, fontSize = 12.sp, letterSpacing = 2.4.sp, color = Pal.Dark)
         Box(Modifier.graphicsLayer {
-            translationY = -22.dp.toPx() * hop.value
+            translationY = -14.dp.toPx() * hop.value
             rotationZ = 12f * hop.value
             val k = 1f + .12f * hop.value; scaleX = k; scaleY = k
         }) { face() }
-        Text(tag, fontFamily = Fredoka, fontWeight = FontWeight.Bold, fontSize = 24.sp, color = Pal.Dark)
+        Text(tag, fontFamily = Fredoka, fontWeight = FontWeight.Bold, fontSize = 20.sp, color = Pal.Dark)
     }
 }
 

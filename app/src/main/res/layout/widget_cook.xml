@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Widget chico (1x1): solo avisar que está lista la comida -->
+<!-- Widget chico (1x1): grabar el grito y avisar -->
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:id="@+id/btn_call"
     android:layout_width="match_parent"

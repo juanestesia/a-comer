@@ -42,7 +42,7 @@ class WidgetShotTest {
         val small = LayoutInflater.from(act).inflate(R.layout.widget_cook, FrameLayout(act), false)
         val duo = LayoutInflater.from(act).inflate(R.layout.widget_duo, FrameLayout(act), false)
         row(small to 72)
-        row(duo to 230)
+        row(duo to 160)
         act.setContentView(root)
         root.captureRoboImage("../screenshots/14-icono-y-widgets.png")
     }
