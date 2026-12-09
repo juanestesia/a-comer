@@ -11,6 +11,7 @@
     <uses-permission android:name="android.permission.ACCESS_NOTIFICATION_POLICY" />
     <uses-permission android:name="android.permission.VIBRATE" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
 
     <application
         android:allowBackup="false"
@@ -47,6 +48,7 @@
         </service>
 
         <receiver android:name=".AckReceiver" android:exported="false" />
+        <receiver android:name=".RatePromptReceiver" android:exported="false" />
 
         <receiver android:name=".CookWidget" android:exported="false">
             <intent-filter>

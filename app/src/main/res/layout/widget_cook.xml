@@ -19,7 +19,7 @@
         android:layout_height="wrap_content"
         android:gravity="center"
         android:text="¡Está lista!"
-        android:textColor="#FFFFFF"
+        android:textColor="#231A2E"
         android:textSize="18sp"
         android:textStyle="bold" />
 
@@ -30,7 +30,7 @@
         android:layout_marginTop="4dp"
         android:gravity="center"
         android:maxLines="3"
-        android:text="Tocá para avisar"
-        android:textColor="#FFE0B2"
+        android:text="Toca para avisar"
+        android:textColor="#4A2A3A"
         android:textSize="12sp" />
 </LinearLayout>

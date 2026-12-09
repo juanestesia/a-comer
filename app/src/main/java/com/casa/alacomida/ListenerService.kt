@@ -68,6 +68,7 @@ class ListenerService : Service() {
                     if (!resp.isSuccessful) throw IOException("HTTP ${resp.code}")
                     AppEvents.connected.value = true
                     backoff = 2_000L
+                    if (System.currentTimeMillis() - prefs.lastHiTime > HI_EVERY_MS) Calls.sayHi(this)
                     val source = resp.body!!.source()
                     while (alive(gen)) {
                         val line = source.readUtf8Line() ?: break
@@ -91,20 +92,46 @@ class ListenerService : Service() {
             prefs.lastMessageId = o.getString("id")
             val ageSec = System.currentTimeMillis() / 1000 - o.optLong("time")
             val msg = JSONObject(o.optString("message"))
-            if (msg.optString("from") == prefs.deviceId) return // es mío
-            val who = msg.optString("name", "Alguien")
+            val from = msg.optString("from")
+            if (from == prefs.deviceId) return // es mío
+            val who = msg.optString("name", "Alguien").take(30)
             val callId = msg.optString("id")
-            when (msg.optString("t")) {
+            val type = msg.optString("t")
+
+            // Cualquiera que escribe es de la casa: lo anotamos.
+            val role = runCatching { Role.valueOf(msg.optString("role")) }.getOrNull()
+                ?: when (type) { Msg.CALL, Msg.SOON -> Role.COOK; Msg.ACK, Msg.RATE -> Role.EATER; else -> null }
+            val isNew = role != null && prefs.upsertMember(from, who, role)
+
+            when (type) {
+                Msg.HI -> if (isNew && System.currentTimeMillis() - prefs.lastHiTime > 60_000) Calls.sayHi(this)
                 Msg.CALL -> if (prefs.role == Role.EATER && ageSec < MAX_CALL_AGE_SEC) {
-                    AlarmController.start(this, who, callId)
+                    prefs.lastCallerId = from
+                    prefs.lastCallerName = who
+                    val audio = msg.optString("a").takeIf { it.startsWith(Ntfy.BASE + "/") }
+                    AlarmController.start(this, who, callId, audio)
                 }
                 Msg.ACK -> if (prefs.role == Role.COOK && callId == prefs.lastCallId) {
-                    prefs.addConfirmation(who)
-                    Notifs.showConfirmation(this, who)
+                    val reply = Reply.of(msg.optString("r"))
+                    prefs.addAnswer(who, reply)
+                    Notifs.showConfirmation(this, who, reply)
                     CookWidget.updateAll(this)
-                    AppEvents.bump()
+                }
+                Msg.SOON -> if (prefs.role == Role.EATER && ageSec < 20 * 60) {
+                    Notifs.showSoon(this, who, msg.optInt("min", 10))
+                }
+                Msg.RATE -> {
+                    val r = Rating(
+                        cookId = msg.optString("cook"), cookName = msg.optString("cookName").take(30),
+                        byId = from, byName = who, stars = msg.optInt("s").coerceIn(1, 5),
+                        comment = msg.optString("c").take(200), callId = callId, time = o.optLong("time") * 1000
+                    )
+                    if (r.cookId.isNotBlank() && prefs.addRating(r) && r.cookId == prefs.deviceId) {
+                        Notifs.showRating(this, r)
+                    }
                 }
             }
+            AppEvents.bump()
         } catch (e: Exception) {
             Log.w(TAG, "Mensaje ignorado: ${e.message}")
         }
@@ -114,6 +141,7 @@ class ListenerService : Service() {
         private const val TAG = "ListenerService"
         private const val ACTION_RESTART = "restart"
         private const val MAX_CALL_AGE_SEC = 30 * 60
+        private const val HI_EVERY_MS = 6 * 60 * 60 * 1000L
 
         fun start(ctx: Context, restart: Boolean = false) {
             if (!Prefs(ctx).isConfigured) return

@@ -10,7 +10,6 @@ import android.widget.RemoteViews
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
-import java.util.UUID
 
 /** Widget de pantalla de inicio: el cocinero manda el aviso sin abrir la app. */
 class CookWidget : AppWidgetProvider() {
@@ -26,17 +25,9 @@ class CookWidget : AppWidgetProvider() {
         if (!prefs.isConfigured || prefs.role != Role.COOK) return
 
         val pending = goAsync()
-        val callId = UUID.randomUUID().toString().take(8)
-        prefs.startCall(callId)
         updateAll(ctx, "Enviando…")
-        Ntfy.publish(prefs.houseCode, Msg.build(Msg.CALL, prefs, callId)) { ok ->
-            if (ok) {
-                updateAll(ctx)
-            } else {
-                prefs.lastCallTime = 0
-                updateAll(ctx, "❌ Sin conexión. Tocá de nuevo")
-            }
-            AppEvents.bump()
+        Calls.call(ctx, null) { ok, _ ->
+            if (ok) updateAll(ctx) else updateAll(ctx, "❌ Sin conexión. Toca de nuevo")
             pending.finish()
         }
     }
@@ -58,11 +49,12 @@ class CookWidget : AppWidgetProvider() {
             val isCook = prefs.isConfigured && prefs.role == Role.COOK
             val status = statusOverride ?: when {
                 !isCook -> "Solo para quien cocina"
-                prefs.lastCallTime == 0L -> "Tocá para avisar"
+                prefs.lastCallTime == 0L -> "Toca para avisar"
                 else -> {
                     val time = SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date(prefs.lastCallTime))
-                    val who = prefs.confirmations
-                    if (who.isEmpty()) "Enviado $time · esperando…" else "Enviado $time\n✅ ${who.joinToString(", ")}"
+                    val who = prefs.answers
+                    if (who.isEmpty()) "Enviado $time · esperando…"
+                    else "Enviado $time\n" + who.joinToString(", ") { "${it.name}: ${it.reply.status.lowercase()}" }
                 }
             }
             val click = if (isCook) {

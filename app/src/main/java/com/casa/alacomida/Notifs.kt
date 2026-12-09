@@ -15,6 +15,11 @@ object Notifs {
     private const val CH_ALARM = "alarma"
     private const val CH_ALARM_DND = "alarma_dnd"
     private const val CH_CONFIRM = "confirmaciones"
+    private const val CH_SOON = "falta_poco"
+    private const val CH_RATE = "puntuacion"
+    private const val ID_SOON = 3
+    private const val ID_RATE = 4
+    private const val ID_NO_ANSWER = 5
 
     private fun nm(c: Context) = c.getSystemService(NotificationManager::class.java)
 
@@ -41,7 +46,15 @@ object Notifs {
         )
         if (alarmId == CH_ALARM_DND) nm.deleteNotificationChannel(CH_ALARM)
         nm.createNotificationChannel(
-            NotificationChannel(CH_CONFIRM, "Confirmaciones", NotificationManager.IMPORTANCE_HIGH)
+            NotificationChannel(CH_CONFIRM, "Respuestas y estrellas", NotificationManager.IMPORTANCE_HIGH)
+        )
+        nm.createNotificationChannel(
+            NotificationChannel(CH_SOON, "Falta poco", NotificationManager.IMPORTANCE_HIGH).apply {
+                description = "Aviso suave antes de la comida (respeta el silencio)"
+            }
+        )
+        nm.createNotificationChannel(
+            NotificationChannel(CH_RATE, "¿Cómo estuvo la comida?", NotificationManager.IMPORTANCE_DEFAULT)
         )
     }
 
@@ -66,8 +79,8 @@ object Notifs {
             c, 11, Intent(c, AlarmActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
         )
-        val ack = PendingIntent.getBroadcast(
-            c, 12, Intent(c, AckReceiver::class.java),
+        fun ack(r: Reply, req: Int) = PendingIntent.getBroadcast(
+            c, req, Intent(c, AckReceiver::class.java).putExtra(AckReceiver.EXTRA_REPLY, r.code),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
         )
         val n = NotificationCompat.Builder(c, alarmChannel(c))
@@ -81,21 +94,56 @@ object Notifs {
             .setAutoCancel(false)
             .setFullScreenIntent(full, true)
             .setContentIntent(full)
-            .addAction(0, "✅ Recibido, voy", ack)
+            .addAction(0, Reply.GO.button, ack(Reply.GO, 12))
+            .addAction(0, Reply.FIVE.button, ack(Reply.FIVE, 13))
+            .addAction(0, Reply.NO.button, ack(Reply.NO, 14))
             .build()
         runCatching { nm(c).notify(ID_ALARM, n) }
     }
 
     fun cancelAlarm(c: Context) = nm(c).cancel(ID_ALARM)
 
-    fun showConfirmation(c: Context, who: String) {
+    fun showConfirmation(c: Context, who: String, reply: Reply = Reply.GO) {
+        val title = when (reply) {
+            Reply.GO -> "✅ $who viene"
+            Reply.FIVE -> "⏳ $who viene en 5 min"
+            Reply.SAVE -> "🍱 $who pide que le guardes"
+            Reply.NO -> "🙅 $who no come"
+        }
         val n = NotificationCompat.Builder(c, CH_CONFIRM)
             .setSmallIcon(R.drawable.ic_stat)
-            .setContentTitle("✅ $who recibió el llamado")
+            .setContentTitle(title)
             .setContentIntent(openApp(c))
             .setAutoCancel(true)
             .setPriority(NotificationCompat.PRIORITY_HIGH)
             .build()
         runCatching { nm(c).notify(100 + (who.hashCode() and 0xFFFF), n) }
     }
+
+    private fun simple(c: Context, ch: String, id: Int, title: String, text: String? = null) {
+        val b = NotificationCompat.Builder(c, ch)
+            .setSmallIcon(R.drawable.ic_stat)
+            .setContentTitle(title)
+            .setContentIntent(openApp(c))
+            .setAutoCancel(true)
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
+        text?.let { b.setContentText(it).setStyle(NotificationCompat.BigTextStyle().bigText(it)) }
+        runCatching { nm(c).notify(id, b.build()) }
+    }
+
+    fun showSoon(c: Context, who: String, minutes: Int) =
+        simple(c, CH_SOON, ID_SOON, "⏰ La comida está en $minutes min", "$who te avisa para que vayas terminando")
+
+    fun showNoAnswer(c: Context, names: List<String>) =
+        simple(c, CH_CONFIRM, ID_NO_ANSWER, "😤 ${names.joinToString(", ")} no responde", "Ya pasaron 3 minutos desde el llamado")
+
+    fun showRatePrompt(c: Context, cook: String) =
+        simple(c, CH_RATE, ID_RATE, "⭐ ¿Cómo estuvo la comida de $cook?", "Toca para dejarle estrellas y un comentario")
+
+    fun cancelRatePrompt(c: Context) = nm(c).cancel(ID_RATE)
+
+    fun showRating(c: Context, r: Rating) = simple(
+        c, CH_CONFIRM, 200 + (r.byId.hashCode() and 0xFFFF),
+        "${r.byName} te dio ${"★".repeat(r.stars)}", r.comment.ifBlank { null }
+    )
 }
