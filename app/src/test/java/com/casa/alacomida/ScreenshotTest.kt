@@ -105,6 +105,11 @@ class ScreenshotTest {
         }
     }
 
+    @Test fun widgetAvisado() {
+        prefs(Role.COOK, "Mamá")
+        shot("15-widget-avisado") { SentCard(RecState.DONE) }
+    }
+
     @Test fun limpiezaAutomatica() {
         val app = RuntimeEnvironment.getApplication()
         val p = prefs(Role.COOK, "Mamá")

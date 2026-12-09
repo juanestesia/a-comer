@@ -2,4 +2,10 @@
     <style name="Theme.ALaComida" parent="android:Theme.Material.NoActionBar">
         <item name="android:windowBackground">@color/night</item>
     </style>
+    <!-- Ventana transparente sobre la pantalla de inicio (grabar desde el widget) -->
+    <style name="Theme.ALaComida.Overlay" parent="android:Theme.Translucent.NoTitleBar">
+        <item name="android:windowBackground">@android:color/transparent</item>
+        <item name="android:windowIsTranslucent">true</item>
+        <item name="android:windowAnimationStyle">@null</item>
+    </style>
 </resources>

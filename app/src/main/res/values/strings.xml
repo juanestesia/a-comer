@@ -1,6 +1,10 @@
 <resources>
     <string name="app_name">¡A comer!</string>
     <string name="widget_desc">Avisa que la comida está lista con un toque</string>
+    <string name="widget_duo_desc">Avisa, graba tu grito o avisa que falta poco</string>
     <string name="widget_title">¡Está lista!</string>
     <string name="widget_tap">Toca para avisar</string>
+    <string name="widget_call">¡A comer!</string>
+    <string name="widget_soon">Falta 10 min</string>
+    <string name="widget_shout">Grita y avisa</string>
 </resources>

@@ -58,6 +58,7 @@ object Today {
         p.put("menu", null)
         menuPhoto(c).delete()
         AppEvents.bump()
+        CookWidget.updateAll(c)
         return true
     }
 

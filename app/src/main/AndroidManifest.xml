@@ -41,6 +41,15 @@
         </activity>
 
         <activity
+            android:name=".RecordActivity"
+            android:excludeFromRecents="true"
+            android:exported="false"
+            android:launchMode="singleInstance"
+            android:noHistory="true"
+            android:taskAffinity=""
+            android:theme="@style/Theme.ALaComida.Overlay" />
+
+        <activity
             android:name=".AlarmActivity"
             android:excludeFromRecents="true"
             android:exported="false"
@@ -77,6 +86,14 @@
             <meta-data
                 android:name="android.appwidget.provider"
                 android:resource="@xml/widget_cook" />
+        </receiver>
+        <receiver android:name=".CookDuoWidget" android:exported="false">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_duo" />
         </receiver>
 
         <receiver android:name=".BootReceiver" android:exported="true">
