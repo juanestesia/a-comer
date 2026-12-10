@@ -25,8 +25,6 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -61,6 +59,7 @@ import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.unit.Dp
 import com.casa.alacomida.ui.EaseInOut
 import com.casa.alacomida.ui.EaseOut
@@ -136,7 +135,7 @@ internal fun CookHome(prefs: Prefs, tick: Long, resumeTick: Int, onEdit: () -> U
     var error by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(justSent) { if (justSent) { delay(2600); justSent = false } }
 
-    val members = remember(tick) { prefs.members.filter { it.role == Role.EATER }.map { it.name } }
+    val members = remember(tick) { prefs.members.map { it.name } } // todos, también los otros chefs
     val answerList = remember(tick, sending) { prefs.answers }
     val answers = answerList.associate { it.name to it.reply }
     val eats = remember(tick) { Today.eatAnswers(prefs).associate { it.name to it.eat } }
@@ -146,7 +145,7 @@ internal fun CookHome(prefs: Prefs, tick: Long, resumeTick: Int, onEdit: () -> U
     val menu = remember(tick) { Today.menu(prefs) }
     val score = remember(tick) { prefs.scoreOf(prefs.deviceId) }
     val others = remember(tick) { prefs.cookScores().filter { it.cookId != prefs.deviceId } }
-    val perms = key(resumeTick, tick) { rememberPermItems(Role.COOK) }
+    val perms = key(resumeTick, tick) { rememberPermItems() }
     val people = (members + answers.keys + eats.keys).distinct().map { Person(it, eats[it], answers[it], lastCall > 0) }
     val eating = people.count { !it.skip }
 
@@ -198,6 +197,7 @@ internal fun CookHome(prefs: Prefs, tick: Long, resumeTick: Int, onEdit: () -> U
     }
     fun cancelRec() {
         if (!recording) return
+        Analytics.tap("cancelar_grito")
         recording = false
         recorder.discard()
         scope.launch { recProgress.snapTo(0f) }
@@ -214,10 +214,26 @@ internal fun CookHome(prefs: Prefs, tick: Long, resumeTick: Int, onEdit: () -> U
     var showStars by remember { mutableStateOf(false) }
     var showPerms by remember { mutableStateOf(false) }
     var showWidget by remember { mutableStateOf(false) }
-    var showQr by remember { mutableStateOf(false) }
+
+    // Si hoy cocina otro: este chef también recibe el llamado, la pregunta y las estrellas.
+    val ringing = remember(tick) { AlarmController.currentCallId }
+    val pendingAsk = remember(tick) { Today.pendingAsk(prefs) }
+    val rate = remember(tick, now) { prefs.pendingRate?.takeIf { now >= it.dueAt && now - it.dueAt < 12 * 3600_000L } }
+    var dismissed by remember { mutableStateOf(setOf<String>()) }
+    fun hidden(key: String) = key in dismissed
+    when {
+        ringing != null && !hidden("c$ringing") -> SheetDialog({ dismissed = dismissed + "c$ringing" }) {
+            Text(tr("¡La comida está lista!", "Dinner's ready!"), fontFamily = Fredoka, fontWeight = FontWeight.Bold, fontSize = 24.sp, color = Pal.Ink)
+            Text(tr("${AlarmController.currentFrom} te está llamando", "${AlarmController.currentFrom} is calling you"), color = Pal.Muted, fontSize = 15.sp)
+            ReplyButtons { haptic(true); AlarmController.confirm(ctx, it) }
+        }
+        pendingAsk != null && !hidden("a" + pendingAsk.id) -> SheetDialog({ dismissed = dismissed + ("a" + pendingAsk.id) }) { key(pendingAsk.id) { AskCard(pendingAsk) } }
+        rate != null && !hidden("r" + rate.callId) -> SheetDialog({ dismissed = dismissed + ("r" + rate.callId) }) {
+            key(rate.callId) { RateCard(rate, onSend = { s, c -> Calls.rate(ctx, rate, s, c) }, onSkip = { Calls.skipRating(ctx) }) }
+        }
+    }
 
     if (showMenu) MenuEditor { showMenu = false }
-    if (showQr) InviteDialog(prefs.houseCode, prefs.server) { showQr = false }
     if (showStars) SheetDialog({ showStars = false }) {
         MyScoreCard(score, tick)
         ScoresCard(others, tr("Otros cocineros", "Other cooks"))
@@ -240,33 +256,16 @@ internal fun CookHome(prefs: Prefs, tick: Long, resumeTick: Int, onEdit: () -> U
             .padding(horizontal = 16.dp, vertical = 10.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        // Cabecera en una línea
-        val connected by AppEvents.connected.collectAsState()
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Box {
-                FaceAvatar(Pal.Peach, Mood.HAPPY, 36.dp)
-                Box(Modifier.align(Alignment.BottomEnd).size(11.dp).clip(CircleShape).background(Pal.Night).padding(2.dp)
-                    .clip(CircleShape).background(if (connected) Pal.Mint else Pal.Butter))
-            }
-            Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(
-                    prefs.name, fontFamily = Fredoka, fontWeight = FontWeight.SemiBold, fontSize = 19.sp, color = Pal.Ink,
-                    maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false)
-                )
-                Chip(tr("CHEF", "CHEF"), Pal.Butter, Pal.Dark, spaced = true)
-            }
-            HeaderPill("★ " + (score?.let { fmtAvg(it.avg) } ?: "–"), Color.White.copy(alpha = .12f), Pal.Butter) { showStars = true }
-            if (perms.isNotEmpty()) HeaderPill("! ${perms.size}", Color(0xFF4A1E2A), Color(0xFFFF8A8A)) { showPerms = true }
-            MoreMenu(
-                onInvite = { showQr = true }, onEdit = onEdit, onWidget = { showWidget = true }
-            )
+        HomeHeader(prefs, tr("CHEF", "CHEF"), Pal.Butter, Pal.Peach, onEdit, onWidget = { Analytics.tap("widget"); showWidget = true }) {
+            HeaderPill("★ " + (score?.let { fmtAvg(it.avg) } ?: "–"), Color.White.copy(alpha = .12f), Pal.Butter) { Analytics.tap("estrellas"); showStars = true }
+            if (perms.isNotEmpty()) HeaderPill("! ${perms.size}", Color(0xFF4A1E2A), Color(0xFFFF8A8A)) { Analytics.tap("permisos"); showPerms = true }
         }
 
         // Olla
         PotHero(
             lastCall, lid.value, enabled = !sending && !recording,
             title = when { sending -> tr("Avisando…", "Calling…"); justSent -> tr("¡Avisado!", "Called!"); else -> tr("¡Está lista\nla comida!", "Dinner's\nready!") },
-            subtitle = error, onClick = { send() }
+            subtitle = error, onClick = { Analytics.tap("olla"); send() }
         )
 
         // Acciones
@@ -276,6 +275,7 @@ internal fun CookHome(prefs: Prefs, tick: Long, resumeTick: Int, onEdit: () -> U
                 Color(0xFFFFB3A7), Pal.Coral, Color(0xFFB8505A), 0, Modifier.weight(1f),
                 progress = if (recording) recProgress.value else null, enabled = !sending
             ) {
+                Analytics.tap("grito")
                 when {
                     recording -> stopRec()
                     ContextCompat.checkSelfPermission(ctx, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED -> startRec()
@@ -286,15 +286,15 @@ internal fun CookHome(prefs: Prefs, tick: Long, resumeTick: Int, onEdit: () -> U
                 if (soonRecent && !soonFailed) "✓" else "⏰",
                 when { soonSending -> tr("Avisando…", "Sending…"); soonFailed -> tr("Reintentar", "Try again"); soonRecent -> tr("Avisado\n10 min", "Sent\n10 min"); else -> tr("Falta\n10 min", "10 min\nto go") },
                 Color(0xFFFFF0B8), Pal.Butter, Color(0xFFC79A3A), 1, Modifier.weight(1f), enabled = !soonSending
-            ) { haptic(false); soonSending = true; soonFailed = false; Calls.soon(ctx) { ok -> soonSending = false; soonFailed = !ok } }
+            ) { Analytics.tap("falta_10"); haptic(false); soonSending = true; soonFailed = false; Calls.soon(ctx) { ok -> soonSending = false; soonFailed = !ok } }
             ActionTile(
                 "🙋", if (asking) tr("Preguntando…", "Asking…") else tr("¿Quién\ncome hoy?", "Who's\neating?"),
                 Color(0xFFE3D6FF), Pal.Lavender, Color(0xFF7D64C2), 2, Modifier.weight(1f), enabled = !asking
-            ) { haptic(false); asking = true; Today.ask(ctx) { asking = false } }
+            ) { Analytics.tap("quien_come"); haptic(false); asking = true; Today.ask(ctx) { asking = false } }
             ActionTile(
                 "🍽", tr("Menú\ndel día", "Today's\nmenu"),
                 Color(0xFFFFD9BF), Pal.Peach, Color(0xFFC07450), 3, Modifier.weight(1f)
-            ) { haptic(false); showMenu = true }
+            ) { Analytics.tap("menu_del_dia"); haptic(false); showMenu = true }
         }
 
         // Menú en una línea
@@ -314,7 +314,7 @@ internal fun CookHome(prefs: Prefs, tick: Long, resumeTick: Int, onEdit: () -> U
                 if (people.isEmpty()) Text(tr("Invita a tu casa para ver quién viene.", "Invite your house to see who's coming."), color = Pal.Muted, fontSize = 14.sp)
                 else Text(tr("Toca el estado para cambiarlo. A los que no vienen no les llega el aviso.", "Tap a status to change it. People not coming won't get the call."), color = Pal.Muted, fontSize = 12.sp, lineHeight = 15.sp)
                 LazyColumn(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    itemsIndexed(people, key = { _, p -> p.name }) { i, p -> PersonLine(p, i, late, asked) { haptic(false); Today.toggle(prefs, p.name) } }
+                    itemsIndexed(people, key = { _, p -> p.name }) { i, p -> PersonLine(p, i, late, asked) { Analytics.tap("estado_persona"); haptic(false); Today.toggle(prefs, p.name) } }
                 }
             }
             ConfettiBurst(burst, Modifier.matchParentSize(), count = 10, reach = .9f)
@@ -396,27 +396,48 @@ private fun HeaderPill(text: String, bg: Color, fg: Color, onClick: () -> Unit) 
     )
 }
 
+/**
+ * Encabezado igual para chef y hambriento: quién eres arriba y, debajo, "Invitar" y "Cambiar".
+ * El chef suma sus estrellas, los permisos que falten y el widget.
+ */
 @Composable
-private fun MoreMenu(onInvite: () -> Unit, onEdit: () -> Unit, onWidget: () -> Unit) {
-    var open by remember { mutableStateOf(false) }
-    Box {
-        Box(
-            Modifier.size(36.dp).clip(CircleShape).background(Color.White.copy(alpha = .12f))
-                .clickable(role = SemRole.Button, onClickLabel = tr("Más opciones", "More options")) { open = true },
-            contentAlignment = Alignment.Center
-        ) { Text("⋯", color = Pal.Ink, fontWeight = FontWeight.Bold, fontSize = 18.sp) }
-        DropdownMenu(open, { open = false }, containerColor = Pal.Surface2, shape = RoundedCornerShape(20.dp)) {
-            listOf(
-                tr("Invitar a la casa", "Invite to house") to onInvite,
-                tr("Cambiar nombre o casa", "Change name or house") to onEdit,
-                tr("Agregar widget", "Add widget") to onWidget,
-            ).forEach { (label, action) ->
-                DropdownMenuItem(
-                    text = { Text(label, color = Pal.Ink, fontWeight = FontWeight.Bold) },
-                    onClick = { open = false; action() }
-                )
+internal fun HomeHeader(
+    prefs: Prefs, tag: String, tagColor: Color, avatarColor: Color, onEdit: () -> Unit,
+    onWidget: (() -> Unit)? = null, extras: @Composable () -> Unit = {},
+) {
+    val connected by AppEvents.connected.collectAsState()
+    var showQr by remember { mutableStateOf(false) }
+    if (showQr) InviteDialog(prefs.houseCode, prefs.server) { showQr = false }
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            val status = if (connected) tr("Conectado", "Connected") else tr("Conectando…", "Connecting…")
+            Box(Modifier.semantics { contentDescription = status }) {
+                FaceAvatar(avatarColor, Mood.HAPPY, 36.dp)
+                Box(Modifier.align(Alignment.BottomEnd).size(11.dp).clip(CircleShape).background(Pal.Night).padding(2.dp)
+                    .clip(CircleShape).background(if (connected) Pal.Mint else Pal.Butter))
             }
+            Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    prefs.name, fontFamily = Fredoka, fontWeight = FontWeight.SemiBold, fontSize = 19.sp, color = Pal.Ink,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false)
+                )
+                Chip(tag, tagColor, Pal.Dark, spaced = true)
+            }
+            extras()
         }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            HeaderButton("📲", tr("Invitar", "Invite"), Pal.Butter, Color(0xFFC79A3A), Modifier.weight(1f)) { Analytics.tap("invitar"); showQr = true }
+            HeaderButton("✏️", tr("Cambiar", "Change"), Pal.Lavender, Color(0xFF7D64C2), Modifier.weight(1f)) { Analytics.tap("cambiar"); onEdit() }
+            onWidget?.let { HeaderButton("🧩", "Widget", Pal.Peach, Color(0xFFC07450), Modifier.weight(1f), it) }
+        }
+    }
+}
+
+@Composable
+private fun HeaderButton(icon: String, label: String, face: Color, lip: Color, modifier: Modifier, onClick: () -> Unit) {
+    val haptic = rememberHaptic()
+    Raised(SolidColor(face), lip, RoundedCornerShape(18.dp), modifier.height(48.dp), depth = 4.dp, onClick = { haptic(false); onClick() }) {
+        Text("$icon  $label", color = Pal.Dark, fontWeight = FontWeight.ExtraBold, fontSize = 14.sp, maxLines = 1)
     }
 }
 

@@ -23,7 +23,7 @@ object Calls {
      * El cocinero llama. Si hay audio, primero se sube y después se manda el llamado.
      * El archivo local se borra siempre al terminar.
      */
-    fun call(ctx: Context, audio: File?, onResult: (ok: Boolean, audioOk: Boolean) -> Unit) {
+    fun call(ctx: Context, audio: File?, from: String = "app", onResult: (ok: Boolean, audioOk: Boolean) -> Unit) {
         val c = ctx.applicationContext
         val prefs = Prefs(c)
         val callId = UUID.randomUUID().toString().take(8)
@@ -32,6 +32,7 @@ object Calls {
             val msg = Msg.build(Msg.CALL, prefs, callId).put("skip", org.json.JSONArray(Today.skipped(prefs)))
             audioUrl?.let { msg.put("a", it) }
             Ntfy.publish(Channel.of(prefs), msg, retries = 1) { ok ->
+                Analytics.log("aviso_enviado", "ok" to ok, "grito" to (audio != null), "desde" to from, "personas" to prefs.members.size)
                 if (!ok) prefs.lastCallTime = 0 else watch(c, callId)
                 CookWidget.updateAll(c)
                 AppEvents.bump()
@@ -98,7 +99,8 @@ object Calls {
             val prefs = Prefs(c)
             if (prefs.lastCallId != callId) return@postDelayed
             val answered = prefs.confirmations.toSet() + Today.skipped(prefs)
-            val missing = prefs.members.filter { it.role == Role.EATER && it.name !in answered }.map { it.name }
+            Analytics.log("aviso_resumen", "respondieron" to prefs.confirmations.distinct().size, "personas" to (prefs.members.map { it.name } - Today.skipped(prefs).toSet()).distinct().size)
+            val missing = prefs.members.map { it.name }.distinct().filter { it !in answered }
             if (missing.isNotEmpty()) Notifs.showNoAnswer(c, missing)
             AppEvents.bump()
         }, NO_ANSWER_MS)

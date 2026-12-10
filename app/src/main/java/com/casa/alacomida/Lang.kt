@@ -39,5 +39,6 @@ class App : Application() {
     override fun onCreate() {
         super.onCreate()
         Lang.init(this)
+        Analytics.init(this)
     }
 }

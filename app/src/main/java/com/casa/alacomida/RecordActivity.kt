@@ -77,7 +77,7 @@ private fun WidgetRecordScreen(onClose: () -> Unit) {
     fun send() {
         state = RecState.SENDING
         val audio = recorder.file.takeIf { recorder.hasAudio }
-        Calls.call(ctx, audio) { ok, _ ->
+        Calls.call(ctx, audio, from = "widget") { ok, _ ->
             state = if (ok) RecState.DONE else RecState.FAILED
             haptic(ok)
             CookWidget.updateAll(ctx)

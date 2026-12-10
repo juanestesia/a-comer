@@ -149,6 +149,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
+        Analytics.opened()
         Today.cleanIfStale(this)
         Notifs.ensureChannels(this)
         ListenerService.start(this)
@@ -168,7 +169,14 @@ private fun AppRoot(resumeTick: Int, invite: Invite.Data?, onInviteUsed: () -> U
     val tick by AppEvents.tick.collectAsState()
     LaunchedEffect(invite) { if (invite != null) editing = true }
 
-    if (editing || prefs.role == null || !prefs.isConfigured) {
+    val setup = editing || prefs.role == null || !prefs.isConfigured
+    var askData by remember { mutableStateOf(Analytics.accepted == null) }
+    if (askData) AnalyticsDialog { askData = false }
+    val screen = if (setup) "inicio" else if (prefs.role == Role.COOK) "chef" else "hambriento"
+    LaunchedEffect(screen, resumeTick, askData) { if (!askData) Analytics.screen(screen) }
+
+    Box(Modifier.fillMaxSize().trackDeadTaps()) {
+    if (setup) {
         key(invite) {
             SetupScreen(
                 prefs, canCancel = fromMenu && prefs.isConfigured, invite = invite,
@@ -178,6 +186,7 @@ private fun AppRoot(resumeTick: Int, invite: Invite.Data?, onInviteUsed: () -> U
     } else when (prefs.role) {
         Role.COOK -> CookHome(prefs, tick, resumeTick, onEdit = { fromMenu = true; editing = true })
         else -> EaterHome(prefs, tick, resumeTick, onEdit = { fromMenu = true; editing = true })
+    }
     }
 }
 
@@ -192,6 +201,9 @@ internal fun SetupScreen(prefs: Prefs, canCancel: Boolean, invite: Invite.Data? 
     var server by rememberSaveable { mutableStateOf(invite?.server ?: prefs.server) }
     var advanced by rememberSaveable { mutableStateOf(invite?.server != null || prefs.server != Prefs.DEFAULT_SERVER) }
     var showQr by remember { mutableStateOf(false) }
+    var createdAt by rememberSaveable { mutableLongStateOf(0L) } // cuando se creo el codigo en este telefono
+    var how by rememberSaveable { mutableStateOf(if (invite != null) "enlace" else "escrito") }
+    var shareData by remember(advanced) { mutableStateOf(Analytics.accepted == true) }
     var notice by remember { mutableStateOf(if (invite != null) tr("¡Invitación cargada! Completa tu nombre y rol.", "Invite loaded! Add your name and role.") else null) }
     val codeOk = Prefs.isValidCode(code)
     val serverOk = Prefs.isValidServer(server)
@@ -199,10 +211,11 @@ internal fun SetupScreen(prefs: Prefs, canCancel: Boolean, invite: Invite.Data? 
     fun apply(d: Invite.Data?) {
         if (d == null) { notice = tr("No encontré un código válido.", "I couldn't find a valid code."); return }
         code = d.code
+        createdAt = 0
         d.server?.let { server = it; advanced = true }
         notice = tr("¡Listo! Código cargado.", "Done! Code loaded.")
     }
-    val scan = rememberLauncherForActivityResult(ScanContract()) { r -> if (r.contents != null) apply(Invite.parse(r.contents)) }
+    val scan = rememberLauncherForActivityResult(ScanContract()) { r -> if (r.contents != null) { how = "qr"; apply(Invite.parse(r.contents)) } }
     if (showQr) InviteDialog(code, server) { showQr = false }
 
     // Pantalla compacta: entra completa sin scrollear (el scroll queda solo por si aparece el teclado).
@@ -224,12 +237,12 @@ internal fun SetupScreen(prefs: Prefs, canCancel: Boolean, invite: Invite.Data? 
             RoleCard(
                 label = tr("YO COCINO", "I COOK"), tag = tr("CHEF", "CHEF"), selected = role == Role.COOK,
                 brush = Brush.linearGradient(listOf(Pal.Peach, Pal.Coral)), modifier = Modifier.weight(1f),
-                onClick = { role = Role.COOK }
+                onClick = { Analytics.tap("yo_cocino"); role = Role.COOK }
             ) { ChefFace(Modifier.width(74.dp)) }
             RoleCard(
                 label = tr("YO COMO", "I EAT"), tag = tr("HAMBRIENTO", "HUNGRY"), selected = role == Role.EATER,
                 brush = Brush.linearGradient(listOf(Pal.Mint, Pal.Teal)), modifier = Modifier.weight(1f),
-                onClick = { role = Role.EATER }
+                onClick = { Analytics.tap("yo_como"); role = Role.EATER }
             ) { HungryFace(Modifier.width(74.dp)) }
         }
 
@@ -241,7 +254,7 @@ internal fun SetupScreen(prefs: Prefs, canCancel: Boolean, invite: Invite.Data? 
                 modifier = Modifier.fillMaxWidth()
             )
             OutlinedTextField(
-                value = code, onValueChange = { code = it.trim() },
+                value = code, onValueChange = { code = it.trim(); createdAt = 0; how = "escrito" },
                 label = { Text(tr("Código de la casa", "House code")) }, singleLine = true,
                 isError = code.isNotEmpty() && !codeOk,
                 supportingText = if (code.isNotEmpty() && !codeOk) { { Text(tr("Mínimo 8: letras, números, - o _", "At least 8: letters, numbers, - or _")) } } else null,
@@ -251,17 +264,18 @@ internal fun SetupScreen(prefs: Prefs, canCancel: Boolean, invite: Invite.Data? 
             notice?.let { Chip(it, Color(0xFF1F3B33), Pal.Mint) }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 PillButton(tr("Mostrar QR", "Show QR"), Brush.linearGradient(listOf(Pal.Lavender, Pal.Pink)), Pal.Dark,
-                    Modifier.weight(1f), height = 46.dp, fontSize = 15.sp, enabled = codeOk && serverOk) { showQr = true }
+                    Modifier.weight(1f), height = 46.dp, fontSize = 15.sp, enabled = codeOk && serverOk) { Analytics.tap("mostrar_qr"); showQr = true }
                 PillButton(tr("Compartir", "Share"), Brush.linearGradient(listOf(Pal.Butter, Pal.Peach)), Pal.Dark,
-                    Modifier.weight(1f), height = 46.dp, fontSize = 15.sp, enabled = codeOk) { Invite.shareCode(ctx, code) }
+                    Modifier.weight(1f), height = 46.dp, fontSize = 15.sp, enabled = codeOk) { Analytics.tap("compartir"); Invite.shareCode(ctx, code) }
             }
             val flat = Brush.linearGradient(listOf(Pal.Surface2, Pal.Surface2))
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 PillButton(tr("Escanear QR", "Scan QR"), flat, Pal.Ink, Modifier.weight(1f), height = 40.dp, fontSize = 12.sp) {
+                    Analytics.tap("escanear_qr")
                     scan.launch(ScanOptions().setPrompt(tr("Apunta al QR de la casa", "Point at the house QR")).setBeepEnabled(false).setOrientationLocked(true))
                 }
-                PillButton(tr("Pegar código", "Paste code"), flat, Pal.Ink, Modifier.weight(1f), height = 40.dp, fontSize = 12.sp) { apply(Invite.fromClipboard(ctx)) }
-                PillButton(tr("Nuevo código", "New code"), flat, Pal.Ink, Modifier.weight(1f), height = 40.dp, fontSize = 12.sp) { code = Prefs.newCode(); notice = null }
+                PillButton(tr("Pegar código", "Paste code"), flat, Pal.Ink, Modifier.weight(1f), height = 40.dp, fontSize = 12.sp) { Analytics.tap("pegar_codigo"); how = "pegado"; apply(Invite.fromClipboard(ctx)) }
+                PillButton(tr("Nuevo código", "New code"), flat, Pal.Ink, Modifier.weight(1f), height = 40.dp, fontSize = 12.sp) { Analytics.tap("nuevo_codigo"); code = Prefs.newCode(); createdAt = System.currentTimeMillis(); notice = null }
             }
             Text(
                 if (advanced) tr("Ocultar opciones avanzadas", "Hide advanced options") else tr("Opciones avanzadas", "Advanced options"),
@@ -275,6 +289,12 @@ internal fun SetupScreen(prefs: Prefs, canCancel: Boolean, invite: Invite.Data? 
                     supportingText = { Text(if (serverOk) tr("Todos en la casa deben usar el mismo servidor", "Everyone in the house must use the same server") else tr("Debe empezar con https://", "Must start with https://")) },
                     colors = fieldColors(), shape = RoundedCornerShape(18.dp), modifier = Modifier.fillMaxWidth()
                 )
+                Text(
+                    if (shareData) tr("Datos de uso anónimos: sí. Toca para dejar de enviarlos", "Anonymous usage data: on. Tap to stop sending")
+                    else tr("Datos de uso anónimos: no. Toca para ayudar", "Anonymous usage data: off. Tap to help"),
+                    color = Pal.Muted, fontWeight = FontWeight.Bold, fontSize = 12.sp,
+                    modifier = Modifier.clip(CircleShape).clickable(role = SemRole.Button) { shareData = !shareData; Analytics.setAccepted(shareData) }.padding(vertical = 8.dp)
+                )
             }
         }
 
@@ -287,7 +307,9 @@ internal fun SetupScreen(prefs: Prefs, canCancel: Boolean, invite: Invite.Data? 
             Brush.linearGradient(listOf(Pal.Peach, Pal.Pink)), Pal.Dark,
             Modifier.fillMaxWidth(), height = 56.dp, enabled = canSave
         ) {
+            Analytics.tap("entrar")
             if (code != prefs.houseCode || Prefs.normalizeServer(server) != prefs.server) {
+                if (code != prefs.houseCode) Analytics.houseSet(prefs, createdAt, how)
                 prefs.houseCode = code
                 prefs.server = server
                 prefs.lastMessageId = null
@@ -376,41 +398,6 @@ private fun RoleCard(
 }
 
 
-// ---------- Encabezado común ----------
-
-@Composable
-private fun Header(name: String, tag: String, tagColor: Color, avatarColor: Color, onEdit: () -> Unit) {
-    val connected by AppEvents.connected.collectAsState()
-    val ctx = LocalContext.current
-    var showQr by remember { mutableStateOf(false) }
-    if (showQr) { val p = remember { Prefs(ctx) }; InviteDialog(p.houseCode, p.server) { showQr = false } }
-    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-        FaceAvatar(avatarColor, Mood.HAPPY, 46.dp)
-        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Text(tr("Hola, $name", "Hi, $name"), fontFamily = Fredoka, fontWeight = FontWeight.SemiBold, fontSize = 21.sp, color = Color.White, maxLines = 1)
-            Chip(tag, tagColor, Pal.Dark, spaced = true)
-        }
-        Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Chip(
-                if (connected) tr("Conectado", "Connected") else tr("Conectando…", "Connecting…"), Color.White.copy(alpha = .14f),
-                if (connected) Pal.Mint else Pal.Butter, dot = if (connected) Pal.Mint else Pal.Butter
-            )
-            Row {
-                Text(
-                    tr("Invitar", "Invite"), color = Pal.Butter, fontSize = 13.sp, fontWeight = FontWeight.Bold,
-                    modifier = Modifier.clip(CircleShape).clickable(role = SemRole.Button) { showQr = true }
-                        .padding(horizontal = 10.dp, vertical = 6.dp)
-                )
-                Text(
-                    tr("Cambiar", "Change"), color = Color.White.copy(alpha = .85f), fontSize = 13.sp, fontWeight = FontWeight.Bold,
-                    modifier = Modifier.clip(CircleShape).clickable(role = SemRole.Button, onClick = onEdit)
-                        .padding(horizontal = 10.dp, vertical = 6.dp)
-                )
-            }
-        }
-    }
-}
-
 private val eaterStars = listOf(
     Star(.12f, .28f, 11f, Pal.Butter), Star(.9f, .48f, 8f, Pal.Butter), Star(.14f, .78f, 8f, Pal.Sky),
     Star(.22f, .56f, 4f, Pal.Lavender, dot = true), Star(.78f, .34f, 3f, Pal.Lavender, dot = true), Star(.9f, .7f, 4f, Pal.Sky, dot = true),
@@ -438,7 +425,7 @@ internal fun EaterHome(prefs: Prefs, tick: Long, resumeTick: Int, onEdit: () -> 
             glows = arrayOf(Glow(Pal.Lavender, .1f, .05f, .75f, .50f), Glow(Pal.Sky, .95f, .7f, .6f, .35f), Glow(Pal.Pink, .5f, .5f, .5f, .18f)),
             stars = eaterStars, moon = Offset(.86f, .3f)
         ) {
-            Header(prefs.name, tr("HAMBRE", "HUNGRY"), Pal.Teal, Pal.Lavender, onEdit)
+            HomeHeader(prefs, tr("HAMBRIENTO", "HUNGRY"), Pal.Teal, Pal.Lavender, onEdit)
             VSpace(22)
             HungryBlob(Modifier.width(280.dp).graphicsLayer { translationY = bob })
             VSpace(14)
@@ -461,7 +448,7 @@ internal fun EaterHome(prefs: Prefs, tick: Long, resumeTick: Int, onEdit: () -> 
                     RateCard(p, onSend = { s, c -> Calls.rate(ctx, p, s, c) }, onSkip = { Calls.skipRating(ctx) })
                 }
             }
-            key(resumeTick, tick) { PermissionsSection(Role.EATER) }
+            key(resumeTick, tick) { PermissionsCard(rememberPermItems()) }
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 Tile(tr("Suena en silencio y No molestar", "Rings on silent and Do Not Disturb"), Brush.linearGradient(listOf(Pal.Butter, Pal.Peach)), Pal.Dark, Modifier.weight(1f)) {
                     Text("!", color = Color(0xFFC93A1E), fontFamily = Fredoka, fontWeight = FontWeight.Bold, fontSize = 24.sp)
@@ -481,14 +468,9 @@ private fun formatTime(ms: Long) = SimpleDateFormat("HH:mm", Locale.getDefault()
 
 internal class PermItem(val title: String, val desc: String, val action: () -> Unit)
 
-@Composable
-private fun PermissionsSection(role: Role) {
-    PermissionsCard(rememberPermItems(role))
-}
-
 /** Lo que falta activar para que la app funcione bien. */
 @Composable
-internal fun rememberPermItems(role: Role): List<PermItem> {
+internal fun rememberPermItems(): List<PermItem> {
     val ctx = LocalContext.current
     val pkg = ctx.packageName
     val nm = ctx.getSystemService(NotificationManager::class.java)
@@ -505,12 +487,12 @@ internal fun rememberPermItems(role: Role): List<PermItem> {
                 ctx.startActivity(Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:$pkg")))
             }
         )
-        if (role == Role.EATER && Build.VERSION.SDK_INT >= 34 && !nm.canUseFullScreenIntent()) add(
+        if (Build.VERSION.SDK_INT >= 34 && !nm.canUseFullScreenIntent()) add(
             PermItem(tr("Pantalla completa", "Full screen"), tr("Para mostrar la alarma con el teléfono bloqueado.", "To show the alarm on the lock screen.")) {
                 ctx.startActivity(Intent(Settings.ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT, Uri.parse("package:$pkg")))
             }
         )
-        if (role == Role.EATER && !nm.isNotificationPolicyAccessGranted) add(
+        if (!nm.isNotificationPolicyAccessGranted) add(
             PermItem(tr("Acceso a No molestar", "Do Not Disturb access"), tr("Para sonar con No molestar activado. Busca \"¡A comer!\" y actívalo.", "To ring with Do Not Disturb on. Find \"¡A comer!\" and turn it on.")) {
                 ctx.startActivity(Intent(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS))
             }

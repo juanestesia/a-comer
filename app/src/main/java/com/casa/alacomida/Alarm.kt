@@ -33,6 +33,7 @@ object AlarmController {
     private var player: MediaPlayer? = null
     private var vibrator: Vibrator? = null
     private var savedVolume = -1
+    private var startedAt = 0L
     private var voiceFile: File? = null
 
     /** 0 = normal, 1 = más fuerte (1 min), 2 = furiosa (3 min). */
@@ -45,7 +46,7 @@ object AlarmController {
         private set
     val isRinging get() = currentCallId != null
 
-    private val autoStop = Runnable { appCtx?.let { stopAll(it) } }
+    private val autoStop = Runnable { Analytics.log("aviso_sin_respuesta"); appCtx?.let { stopAll(it) } }
     private val escalate1 = Runnable {
         appCtx?.let { c ->
             level = 1
@@ -70,7 +71,7 @@ object AlarmController {
         if (Looper.myLooper() == Looper.getMainLooper()) block() else main.post(block)
     }
 
-    fun start(ctx: Context, fromName: String, callId: String, audioUrl: String? = null) = onMain {
+    fun start(ctx: Context, fromName: String, callId: String, audioUrl: String? = null, delaySec: Long = 0) = onMain {
         val c = ctx.applicationContext
         appCtx = c
         val prefs = Prefs(c)
@@ -84,6 +85,8 @@ object AlarmController {
         playSound(c)
         vibrate(c, strong = false)
         Notifs.showAlarm(c, fromName)
+        startedAt = System.currentTimeMillis()
+        Analytics.log("aviso_sono", "con_sonido" to (player != null), "retraso_s" to delaySec.coerceAtLeast(0))
         listOf(autoStop, escalate1, escalate2).forEach { main.removeCallbacks(it) }
         main.postDelayed(autoStop, MAX_RING_MS)
         main.postDelayed(escalate1, 60_000L)
@@ -109,6 +112,7 @@ object AlarmController {
         val c = ctx.applicationContext
         val id = currentCallId
         stopAll(c)
+        if (id != null) Analytics.log("aviso_respondido", "respuesta" to reply.code, "segundos" to (System.currentTimeMillis() - startedAt) / 1000)
         if (id != null) Calls.answer(c, id, reply)
     }
 

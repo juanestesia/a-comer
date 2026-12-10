@@ -69,6 +69,7 @@ object Invite {
 
     /** Compartir solo el código (para copiar y pegar). */
     fun shareCode(ctx: Context, code: String) {
+        Analytics.log("codigo_compartido")
         val send = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, code)
         ctx.startActivity(Intent.createChooser(send, tr("Compartir código", "Share code")))
     }

@@ -77,6 +77,7 @@ class ScreenshotTest {
     @Test fun chefCompacto() {
         val p = prefs(Role.COOK, "Mamá")
         listOf("Juan", "Pedro", "Sofi", "Abuela").forEach { p.upsertMember("d-" + it, it, Role.EATER) }
+        p.upsertMember("d-papa", "Papá", Role.COOK)
         p.startCall("abc12345"); p.addAnswer("Juan", Reply.GO); p.addAnswer("Pedro", Reply.FIVE)
         p.addRating(Rating(p.deviceId, "Mamá", "d-juan", "Juan", 5, "Rico", "c1", 1))
         p.addRating(Rating(p.deviceId, "Mamá", "d-pedro", "Pedro", 4, "", "c1", 2))
@@ -108,6 +109,37 @@ class ScreenshotTest {
     @Test fun widgetAvisado() {
         prefs(Role.COOK, "Mamá")
         shot("15-widget-avisado") { SentCard(RecState.DONE) }
+    }
+
+    /** Papá es chef, pero hoy cocina mamá: le llegan la pregunta y el llamado, salvo que no venga. */
+    @Test fun otroChefTambienRecibe() {
+        val p = prefs(Role.COOK, "Papá")
+        val ch = Channel.of(p)
+        val s = org.robolectric.Robolectric.buildService(ListenerService::class.java).get()
+        fun recibe(id: String, type: String, extra: org.json.JSONObject.() -> Unit = {}) {
+            val m = org.json.JSONObject().put("t", type).put("from", "d-mama").put("name", "Mamá").put("id", id).put("role", "COOK").apply(extra)
+            s.handleLine(p, ch, org.json.JSONObject().put("event", "message").put("id", "m$id")
+                .put("time", System.currentTimeMillis() / 1000).put("message", Crypto.sealText(ch.key, m.toString())).toString())
+        }
+        recibe("q9", Msg.ASK)
+        org.junit.Assert.assertEquals("q9", Today.pendingAsk(p)?.id)
+        recibe("c8", Msg.CALL) { put("skip", org.json.JSONArray(listOf("Papá"))) }
+        org.junit.Assert.assertEquals("", p.lastCallerId)
+        recibe("c9", Msg.CALL)
+        org.junit.Assert.assertEquals("d-mama", p.lastCallerId)
+        org.junit.Assert.assertEquals("c9", p.lastAlarmCallId)
+        AlarmController.confirm(RuntimeEnvironment.getApplication(), Reply.NO)
+    }
+
+    @Test fun chefPreguntado() {
+        val p = prefs(Role.COOK, "Papá")
+        p.upsertMember("d-mama", "Mamá", Role.COOK)
+        Today.setPendingAsk(p, Ask("q9", "d-mama", "Mamá", System.currentTimeMillis()))
+        AppEvents.connected.value = true
+        rule.mainClock.autoAdvance = false
+        rule.setContent { AppTheme { CookHome(p, 0, 0) {} } }
+        rule.mainClock.advanceTimeBy(1500)
+        rule.onNodeWithText("¿Comes hoy?").assertExists()
     }
 
     @Test fun chefMarcaQuienNoViene() {

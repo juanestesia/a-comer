@@ -86,7 +86,7 @@ class ListenerService : Service() {
         }
     }
 
-    private fun handleLine(prefs: Prefs, ch: Channel, line: String) {
+    internal fun handleLine(prefs: Prefs, ch: Channel, line: String) {
         try {
             val o = JSONObject(line)
             if (o.optString("event") != "message") return
@@ -104,13 +104,16 @@ class ListenerService : Service() {
                 ?: when (type) { Msg.CALL, Msg.SOON, Msg.ASK, Msg.MENU -> Role.COOK; Msg.ACK, Msg.RATE, Msg.EAT -> Role.EATER; else -> null }
             val isNew = role != null && prefs.upsertMember(from, who, role)
 
+            if (isNew) Analytics.houseGrew(prefs)
+
             when (type) {
                 Msg.HI -> if (isNew && System.currentTimeMillis() - prefs.lastHiTime > 60_000) Calls.sayHi(this)
-                Msg.CALL -> if (prefs.role == Role.EATER && ageSec < MAX_CALL_AGE_SEC && !skipsMe(msg, prefs)) {
+                // El aviso, "falta poco" y la pregunta son para todos, también para los otros chefs.
+                Msg.CALL -> if (ageSec < MAX_CALL_AGE_SEC && !skipsMe(msg, prefs)) {
                     prefs.lastCallerId = from
                     prefs.lastCallerName = who
                     val audio = msg.optString("a").takeIf { it.startsWith(ch.server + "/") }
-                    AlarmController.start(this, who, callId, audio)
+                    AlarmController.start(this, who, callId, audio, ageSec)
                 }
                 Msg.ACK -> if (prefs.role == Role.COOK && callId == prefs.lastCallId) {
                     val reply = Reply.of(msg.optString("r"))
@@ -118,10 +121,10 @@ class ListenerService : Service() {
                     Notifs.showConfirmation(this, who, reply)
                     CookWidget.updateAll(this)
                 }
-                Msg.SOON -> if (prefs.role == Role.EATER && ageSec < 20 * 60 && !skipsMe(msg, prefs)) {
+                Msg.SOON -> if (ageSec < 20 * 60 && !skipsMe(msg, prefs)) {
                     Notifs.showSoon(this, who, msg.optInt("min", 10))
                 }
-                Msg.ASK -> if (prefs.role == Role.EATER && Today.isToday(o.optLong("time") * 1000)) {
+                Msg.ASK -> if (Today.isToday(o.optLong("time") * 1000)) {
                     Today.setPendingAsk(prefs, Ask(callId, from, who, o.optLong("time") * 1000))
                     Notifs.showAsk(this, who)
                 }
