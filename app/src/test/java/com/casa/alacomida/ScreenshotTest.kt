@@ -96,14 +96,86 @@ class ScreenshotTest {
     }
 
     @Test fun grabando() {
+        prefs(Role.COOK, "Mamá")
+        shot("13-grabando") { RecordingOverlay(true, .4f, onCancel = {}) }
+    }
+
+    /** Doble toque en la olla: sale sin voz y hay 3 s para deshacer. Deshacer no envía nada. */
+    @Test fun ollaDeshacer() {
         val p = prefs(Role.COOK, "Mamá")
-        listOf("Juan", "Pedro").forEach { p.upsertMember("d-" + it, it, Role.EATER) }
-        shot("13-grabando") {
-            Box(Modifier.fillMaxSize()) {
-                CookHome(p, 0, 0) {}
-                RecordingOverlay(true, .4f, onCancel = {})
+        listOf("Juan", "Pedro", "Sofi").forEach { p.upsertMember("d-" + it, it, Role.EATER) }
+        org.robolectric.Shadows.shadowOf(RuntimeEnvironment.getApplication()).grantPermissions(android.Manifest.permission.RECORD_AUDIO)
+        shot("16-chef-grabando", at = 600) { CookHome(p, 0, 0) {} }
+        rule.onNodeWithText("¡A comer!").performClick()
+        rule.mainClock.advanceTimeBy(400)
+        rule.onNodeWithText("Cancelar").assertExists()
+        rule.onRoot().captureRoboImage("../screenshots/16-chef-grabando.png")
+        rule.onNodeWithText("Grabando…").performClick()
+        rule.mainClock.advanceTimeBy(400)
+        rule.onNodeWithText("Deshacer").assertExists()
+        rule.onNodeWithText("Sin voz").assertExists()
+        rule.onRoot().captureRoboImage("../screenshots/17-chef-deshacer.png")
+        rule.onNodeWithText("Deshacer").performClick()
+        rule.mainClock.advanceTimeBy(4000)
+        rule.onNodeWithText("¡A comer!").assertExists()
+        org.junit.Assert.assertEquals(0L, p.lastCallTime)
+    }
+
+    /** Letra grande del sistema (130 %): nada se corta y la olla crece. */
+    @Config(qualifiers = "w390dp-h844dp-xxhdpi", fontScale = 1.3f)
+    @Test fun chefLetraGrande() {
+        val p = prefs(Role.COOK, "Mamá")
+        listOf("Juan", "Pedro", "Sofi", "Abuela").forEach { p.upsertMember("d-" + it, it, Role.EATER) }
+        p.startCall("abc12345"); p.addAnswer("Juan", Reply.GO); p.addAnswer("Pedro", Reply.FIVE)
+        Today.saveMenu(RuntimeEnvironment.getApplication(), Menu("🍝", "Fideos con salsa", "Mamá", System.currentTimeMillis(), false))
+        shot("19-chef-letra-grande") { CookHome(p, 0, 0) {} }
+    }
+
+    /** Salir de la app: grabando no avisa; con la cuenta corriendo, avisa de inmediato. */
+    @Test fun salirDeLaApp() {
+        val p = prefs(Role.COOK, "Mamá")
+        p.server = "http://127.0.0.1:1" // sin red real
+        org.robolectric.Shadows.shadowOf(RuntimeEnvironment.getApplication()).grantPermissions(android.Manifest.permission.RECORD_AUDIO)
+        val owner = object : androidx.lifecycle.LifecycleOwner {
+            val registry = androidx.lifecycle.LifecycleRegistry.createUnsafe(this)
+            override val lifecycle: androidx.lifecycle.Lifecycle get() = registry
+        }
+        fun salir() = rule.runOnUiThread {
+            owner.registry.currentState = androidx.lifecycle.Lifecycle.State.RESUMED
+            owner.registry.currentState = androidx.lifecycle.Lifecycle.State.CREATED
+        }
+        rule.mainClock.autoAdvance = false
+        rule.setContent {
+            androidx.compose.runtime.CompositionLocalProvider(androidx.compose.ui.platform.LocalLifecycleOwner provides owner) {
+                AppTheme { CookHome(p, 0, 0) {} }
             }
         }
+        rule.mainClock.advanceTimeBy(600)
+
+        rule.onNodeWithText("¡A comer!").performClick()
+        rule.mainClock.advanceTimeBy(400)
+        salir()
+        rule.mainClock.advanceTimeBy(400)
+        rule.onNodeWithText("No se avisó", substring = true).assertExists()
+        org.junit.Assert.assertEquals(0L, p.lastCallTime)
+
+        rule.onNodeWithText("¡A comer!").performClick()
+        rule.mainClock.advanceTimeBy(400)
+        rule.onNodeWithText("Grabando…").performClick()
+        rule.mainClock.advanceTimeBy(400)
+        rule.onNodeWithText("Deshacer").assertExists()
+        salir()
+        org.junit.Assert.assertNotEquals(0L, p.lastCallTime)
+    }
+
+    @Test fun casa() {
+        val p = prefs(Role.COOK, "Mamá")
+        p.upsertMember("d-juan", "Juan", Role.EATER)
+        shot("18-chef-un-hambriento", at = 600) { CookHome(p, 0, 0) {} }
+        rule.onNodeWithText("Casa").performClick()
+        rule.mainClock.advanceTimeBy(800)
+        rule.onNodeWithText("Invitar").assertExists()
+        rule.onNodeWithText("Widget").assertExists()
     }
 
     @Test fun widgetAvisado() {

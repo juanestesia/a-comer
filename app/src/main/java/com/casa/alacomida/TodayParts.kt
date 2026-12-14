@@ -73,7 +73,14 @@ internal fun MenuEditor(onClose: () -> Unit) {
     val current = remember { Today.menu(Prefs(ctx)) }
     var emoji by remember { mutableStateOf(current?.emoji ?: emojiPicker.first()) }
     var text by remember { mutableStateOf(current?.text ?: "") }
-    var photo by remember { mutableStateOf<File?>(null) }
+    // La foto ya publicada vuelve al editor: se ve, y al republicar no se pierde.
+    var photo by remember {
+        mutableStateOf<File?>(
+            if (current?.hasPhoto == true) runCatching {
+                Today.menuPhoto(ctx).copyTo(File(ctx.cacheDir, "menu-actual.jpg"), overwrite = true)
+            }.getOrNull() else null
+        )
+    }
     var sending by remember { mutableStateOf(false) }
     var failed by remember { mutableStateOf(false) }
     val pick = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri: Uri? ->
