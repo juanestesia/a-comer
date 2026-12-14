@@ -105,13 +105,11 @@ object Today {
     }
 
     /** Comensal: pregunta pendiente de hoy (sin responder). */
-    fun pendingAsk(p: Prefs): Ask? = p.str("pendingAsk")?.let {
-        runCatching { JSONObject(it).let { o -> Ask(o.getString("id"), o.getString("cook"), o.getString("cookName"), o.getLong("t")) } }.getOrNull()
-    }?.takeIf { isToday(it.time) }
+    fun pendingAsk(p: Prefs): Ask? = p.str("pendingAsk")?.let { askOf(it) }?.takeIf { isToday(it.time) }
 
     fun setPendingAsk(p: Prefs, a: Ask?) = p.put(
         "pendingAsk",
-        a?.let { JSONObject().put("id", it.id).put("cook", it.cookId).put("cookName", it.cookName).put("t", it.time).toString() }
+        a?.let { askJson(it) }
     )
 
     fun answer(ctx: Context, e: Eat) {
@@ -120,9 +118,20 @@ object Today {
         val a = pendingAsk(p) ?: return
         setPendingAsk(p, null)
         Notifs.cancelAsk(c)
-        Ntfy.publish(Channel.of(p), Msg.build(Msg.EAT, p, a.id).put("r", e.code), retries = 6)
+        Mine.send(c, Mine.EAT, e.code, a.cookName, Msg.build(Msg.EAT, p, a.id).put("r", e.code), askJson(a))
+    }
+
+    /** "Cambiar": vuelve a mostrar la pregunta para responder otra cosa (el chef se queda con la última). */
+    fun reopen(ctx: Context, m: Mine) {
+        val p = Prefs(ctx.applicationContext)
+        val a = m.extra?.let { askOf(it) } ?: return
+        if (!isToday(a.time)) return
+        setPendingAsk(p, a)
         AppEvents.bump()
     }
+
+    private fun askJson(a: Ask) = JSONObject().put("id", a.id).put("cook", a.cookId).put("cookName", a.cookName).put("t", a.time).toString()
+    private fun askOf(s: String) = runCatching { JSONObject(s).let { o -> Ask(o.getString("id"), o.getString("cook"), o.getString("cookName"), o.getLong("t")) } }.getOrNull()
 
     // ---------- Menú del día ----------
 

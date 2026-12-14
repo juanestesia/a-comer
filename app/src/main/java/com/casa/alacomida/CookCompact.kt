@@ -634,7 +634,8 @@ private fun CasaButton(alert: Boolean, enabled: Boolean, onClick: () -> Unit) {
                 .padding(horizontal = 16.dp),
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            Text("🏠", fontSize = 18.sp)
+            // Con letra grande se quita el dibujo para que el nombre no se corte.
+            if (androidx.compose.ui.platform.LocalDensity.current.fontScale < 1.15f) Text("🏠", fontSize = 18.sp)
             Text(label, color = Pal.Ink, fontWeight = FontWeight.ExtraBold, fontSize = 16.sp)
         }
         if (alert) Box(Modifier.align(Alignment.TopEnd).size(14.dp).clip(CircleShape).background(Pal.Night).padding(2.dp).clip(CircleShape).background(Pal.Coral))

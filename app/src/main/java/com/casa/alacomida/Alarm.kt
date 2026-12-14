@@ -1,6 +1,7 @@
 package com.casa.alacomida
 
 import android.content.Context
+import android.content.Intent
 import android.media.AudioAttributes
 import android.media.AudioManager
 import android.media.MediaPlayer
@@ -41,9 +42,9 @@ object AlarmController {
         private set
 
     @Volatile var currentCallId: String? = null
-        private set
+        @androidx.annotation.VisibleForTesting internal set
     @Volatile var currentFrom: String = ""
-        private set
+        @androidx.annotation.VisibleForTesting internal set
     val isRinging get() = currentCallId != null
 
     private val autoStop = Runnable { Analytics.log("aviso_sin_respuesta"); appCtx?.let { stopAll(it) } }
@@ -85,6 +86,7 @@ object AlarmController {
         playSound(c)
         vibrate(c, strong = false)
         Notifs.showAlarm(c, fromName)
+        AlarmService.start(c, fromName)
         startedAt = System.currentTimeMillis()
         Analytics.log("aviso_sono", "con_sonido" to (player != null), "retraso_s" to delaySec.coerceAtLeast(0))
         listOf(autoStop, escalate1, escalate2).forEach { main.removeCallbacks(it) }
@@ -118,6 +120,7 @@ object AlarmController {
 
     private fun stopAll(c: Context) {
         stopSound(c)
+        AlarmService.stop(c)
         Notifs.cancelAlarm(c)
         currentCallId = null
         level = 0
@@ -222,6 +225,37 @@ object AlarmController {
                     .setStreamVolume(AudioManager.STREAM_ALARM, savedVolume, 0)
             }
             savedVolume = -1
+        }
+    }
+}
+
+/**
+ * Mantiene viva la app solo mientras suena la alarma (máximo 10 minutos), para que el sonido,
+ * la voz del chef y la escalada no se corten. Ya no hay un servicio escuchando todo el día.
+ */
+class AlarmService : android.app.Service() {
+    override fun onBind(intent: Intent?): android.os.IBinder? = null
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        val from = intent?.getStringExtra("from").orEmpty()
+        runCatching {
+            androidx.core.app.ServiceCompat.startForeground(
+                this, Notifs.ID_ALARM, Notifs.alarmNotification(this, from),
+                if (android.os.Build.VERSION.SDK_INT >= 29) android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK else 0
+            )
+        }.onFailure { stopSelf() }
+        if (!AlarmController.isRinging) stopSelf()
+        return START_NOT_STICKY
+    }
+
+    companion object {
+        fun start(c: Context, from: String) {
+            // Si Android no deja (app en segundo plano sin un aviso de prioridad alta), igual suena mientras pueda.
+            runCatching { androidx.core.content.ContextCompat.startForegroundService(c, Intent(c, AlarmService::class.java).putExtra("from", from)) }
+        }
+
+        fun stop(c: Context) {
+            runCatching { c.stopService(Intent(c, AlarmService::class.java)) }
         }
     }
 }

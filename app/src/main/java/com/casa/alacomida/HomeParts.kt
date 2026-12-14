@@ -144,13 +144,13 @@ internal fun ScoresCard(scores: List<CookScore>, title: String = tr("Cocineros d
                 FaceAvatar(listOf(Pal.Peach, Pal.Pink, Pal.Butter, Pal.Lavender)[i % 4], Mood.CHEF, 40.dp)
                 Column(Modifier.weight(1f)) {
                     Text(s.cookName, color = Pal.Ink, fontWeight = FontWeight.ExtraBold, fontSize = 15.sp)
-                    Text("${s.count} ${if (s.count == 1) tr("comida", "meal") else tr("comidas", "meals")}", color = Pal.Muted, fontSize = 12.sp)
+                    Text("${s.count} ${if (s.count == 1) tr("comida", "meal") else tr("comidas", "meals")}", color = Pal.Muted, fontSize = 14.sp)
                 }
                 Text(fmtAvg(s.avg), fontFamily = Fredoka, fontWeight = FontWeight.Bold, fontSize = 22.sp, color = Pal.Butter)
                 StarIcon(true, 20.dp)
             }
             s.latest.firstOrNull { it.comment.isNotBlank() }?.let {
-                Text("“${it.comment}” — ${it.byName}", color = Pal.Muted, fontSize = 13.sp, modifier = Modifier.padding(start = 52.dp))
+                Text("“${it.comment}” — ${it.byName}", color = Pal.Muted, fontSize = 14.sp, modifier = Modifier.padding(start = 52.dp))
             }
         }
     }

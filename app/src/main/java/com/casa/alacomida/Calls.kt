@@ -60,7 +60,7 @@ object Calls {
     fun answer(ctx: Context, callId: String, reply: Reply) {
         val c = ctx.applicationContext
         val prefs = Prefs(c)
-        Ntfy.publish(Channel.of(prefs), Msg.build(Msg.ACK, prefs, callId).put("r", reply.code), retries = 6)
+        Mine.send(c, Mine.ACK, reply.code, prefs.lastCallerName, Msg.build(Msg.ACK, prefs, callId).put("r", reply.code))
         if (reply != Reply.NO && prefs.lastCallerId.isNotBlank()) {
             val due = System.currentTimeMillis() + RATE_AFTER_MS
             prefs.pendingRate = PendingRate(prefs.lastCallerId, prefs.lastCallerName, callId, due)
@@ -76,8 +76,7 @@ object Calls {
         prefs.addRating(Rating(p.cookId, p.cookName, prefs.deviceId, prefs.name, stars, comment.trim(), p.callId, System.currentTimeMillis()))
         prefs.pendingRate = null
         Notifs.cancelRatePrompt(ctx)
-        Ntfy.publish(Channel.of(prefs), msg, retries = 6)
-        AppEvents.bump()
+        Mine.send(ctx, Mine.RATE, stars.toString(), p.cookName, msg)
     }
 
     fun skipRating(ctx: Context) {

@@ -8,7 +8,6 @@ import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
-import android.os.PowerManager
 import android.provider.Settings
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
@@ -111,7 +110,6 @@ import com.casa.alacomida.ui.Pal
 import com.casa.alacomida.ui.PillButton
 import com.casa.alacomida.ui.PotCharacter
 import com.casa.alacomida.ui.Star
-import com.casa.alacomida.ui.Tile
 import com.casa.alacomida.ui.VSpace
 import com.casa.alacomida.ui.glows
 import com.casa.alacomida.ui.rememberBob
@@ -152,7 +150,7 @@ class MainActivity : ComponentActivity() {
         Analytics.opened()
         Today.cleanIfStale(this)
         Notifs.ensureChannels(this)
-        ListenerService.start(this)
+        Push.sync(this)
         CookWidget.updateAll(this)
         resumeTick.intValue++
     }
@@ -190,280 +188,6 @@ private fun AppRoot(resumeTick: Int, invite: Invite.Data?, onInviteUsed: () -> U
     }
 }
 
-// ---------- Elegir rol y configurar ----------
-
-@Composable
-internal fun SetupScreen(prefs: Prefs, canCancel: Boolean, invite: Invite.Data? = null, onDone: () -> Unit) {
-    val ctx = LocalContext.current
-    var name by rememberSaveable { mutableStateOf(prefs.name) }
-    var role by rememberSaveable { mutableStateOf(prefs.role) }
-    var code by rememberSaveable { mutableStateOf(invite?.code ?: prefs.houseCode) }
-    var server by rememberSaveable { mutableStateOf(invite?.server ?: prefs.server) }
-    var advanced by rememberSaveable { mutableStateOf(invite?.server != null || prefs.server != Prefs.DEFAULT_SERVER) }
-    var showQr by remember { mutableStateOf(false) }
-    var createdAt by rememberSaveable { mutableLongStateOf(0L) } // cuando se creo el codigo en este telefono
-    var how by rememberSaveable { mutableStateOf(if (invite != null) "enlace" else "escrito") }
-    var shareData by remember(advanced) { mutableStateOf(Analytics.accepted == true) }
-    var notice by remember { mutableStateOf(if (invite != null) tr("¡Invitación cargada! Completa tu nombre y rol.", "Invite loaded! Add your name and role.") else null) }
-    val codeOk = Prefs.isValidCode(code)
-    val serverOk = Prefs.isValidServer(server)
-    val canSave = name.isNotBlank() && role != null && codeOk && serverOk
-    fun apply(d: Invite.Data?) {
-        if (d == null) { notice = tr("No encontré un código válido.", "I couldn't find a valid code."); return }
-        code = d.code
-        createdAt = 0
-        d.server?.let { server = it; advanced = true }
-        notice = tr("¡Listo! Código cargado.", "Done! Code loaded.")
-    }
-    val scan = rememberLauncherForActivityResult(ScanContract()) { r -> if (r.contents != null) { how = "qr"; apply(Invite.parse(r.contents)) } }
-    if (showQr) InviteDialog(code, server) { showQr = false }
-
-    // Pantalla compacta: entra completa sin scrollear (el scroll queda solo por si aparece el teclado).
-    Column(
-        Modifier.fillMaxSize().background(Pal.Night)
-            .glows(Glow(Pal.Pink, .95f, .02f, .8f, .30f), Glow(Pal.Lavender, 0f, .55f, .75f, .25f))
-            .statusBarsPadding().navigationBarsPadding().imePadding()
-            .verticalScroll(rememberScrollState())
-            .padding(horizontal = 20.dp, vertical = 14.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
-    ) {
-        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            if (prefs.name.isNotBlank()) Text(tr("Hola, ${prefs.name}", "Hi, ${prefs.name}"), fontSize = 14.sp, color = Pal.Muted, fontWeight = FontWeight.Bold)
-            Text(tr("¿Qué te toca hoy?", "What's your role today?"), fontFamily = Fredoka, fontWeight = FontWeight.Bold, fontSize = 28.sp, color = Pal.Ink, lineHeight = 32.sp)
-        }
-        LanguagePicker()
-
-        Row(Modifier.fillMaxWidth().enter(60), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            RoleCard(
-                label = tr("YO COCINO", "I COOK"), tag = tr("CHEF", "CHEF"), selected = role == Role.COOK,
-                brush = Brush.linearGradient(listOf(Pal.Peach, Pal.Coral)), modifier = Modifier.weight(1f),
-                onClick = { Analytics.tap("yo_cocino"); role = Role.COOK }
-            ) { ChefFace(Modifier.width(74.dp)) }
-            RoleCard(
-                label = tr("YO COMO", "I EAT"), tag = tr("HAMBRIENTO", "HUNGRY"), selected = role == Role.EATER,
-                brush = Brush.linearGradient(listOf(Pal.Mint, Pal.Teal)), modifier = Modifier.weight(1f),
-                onClick = { Analytics.tap("yo_como"); role = Role.EATER }
-            ) { HungryFace(Modifier.width(74.dp)) }
-        }
-
-        DarkCard {
-            OutlinedTextField(
-                value = name, onValueChange = { name = it.take(30) },
-                label = { Text(tr("Tu nombre", "Your name")) }, singleLine = true,
-                colors = fieldColors(), shape = RoundedCornerShape(18.dp),
-                modifier = Modifier.fillMaxWidth()
-            )
-            OutlinedTextField(
-                value = code, onValueChange = { code = it.trim(); createdAt = 0; how = "escrito" },
-                label = { Text(tr("Código de la casa", "House code")) }, singleLine = true,
-                isError = code.isNotEmpty() && !codeOk,
-                supportingText = if (code.isNotEmpty() && !codeOk) { { Text(tr("Mínimo 8: letras, números, - o _", "At least 8: letters, numbers, - or _")) } } else null,
-                colors = fieldColors(), shape = RoundedCornerShape(18.dp),
-                modifier = Modifier.fillMaxWidth()
-            )
-            notice?.let { Chip(it, Color(0xFF1F3B33), Pal.Mint) }
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                PillButton(tr("Mostrar QR", "Show QR"), Brush.linearGradient(listOf(Pal.Lavender, Pal.Pink)), Pal.Dark,
-                    Modifier.weight(1f), height = 46.dp, fontSize = 15.sp, enabled = codeOk && serverOk) { Analytics.tap("mostrar_qr"); showQr = true }
-                PillButton(tr("Compartir", "Share"), Brush.linearGradient(listOf(Pal.Butter, Pal.Peach)), Pal.Dark,
-                    Modifier.weight(1f), height = 46.dp, fontSize = 15.sp, enabled = codeOk) { Analytics.tap("compartir"); Invite.shareCode(ctx, code) }
-            }
-            val flat = Brush.linearGradient(listOf(Pal.Surface2, Pal.Surface2))
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                PillButton(tr("Escanear QR", "Scan QR"), flat, Pal.Ink, Modifier.weight(1f), height = 40.dp, fontSize = 12.sp) {
-                    Analytics.tap("escanear_qr")
-                    scan.launch(ScanOptions().setPrompt(tr("Apunta al QR de la casa", "Point at the house QR")).setBeepEnabled(false).setOrientationLocked(true))
-                }
-                PillButton(tr("Pegar código", "Paste code"), flat, Pal.Ink, Modifier.weight(1f), height = 40.dp, fontSize = 12.sp) { Analytics.tap("pegar_codigo"); how = "pegado"; apply(Invite.fromClipboard(ctx)) }
-                PillButton(tr("Nuevo código", "New code"), flat, Pal.Ink, Modifier.weight(1f), height = 40.dp, fontSize = 12.sp) { Analytics.tap("nuevo_codigo"); code = Prefs.newCode(); createdAt = System.currentTimeMillis(); notice = null }
-            }
-            Text(
-                if (advanced) tr("Ocultar opciones avanzadas", "Hide advanced options") else tr("Opciones avanzadas", "Advanced options"),
-                color = Pal.Muted, fontWeight = FontWeight.Bold, fontSize = 12.sp,
-                modifier = Modifier.clip(CircleShape).clickable(role = SemRole.Button) { advanced = !advanced }.padding(vertical = 2.dp)
-            )
-            if (advanced) {
-                OutlinedTextField(
-                    value = server, onValueChange = { server = it.trim() },
-                    label = { Text(tr("Servidor ntfy", "ntfy server")) }, singleLine = true, isError = !serverOk,
-                    supportingText = { Text(if (serverOk) tr("Todos en la casa deben usar el mismo servidor", "Everyone in the house must use the same server") else tr("Debe empezar con https://", "Must start with https://")) },
-                    colors = fieldColors(), shape = RoundedCornerShape(18.dp), modifier = Modifier.fillMaxWidth()
-                )
-                Text(
-                    if (shareData) tr("Datos de uso anónimos: sí. Toca para dejar de enviarlos", "Anonymous usage data: on. Tap to stop sending")
-                    else tr("Datos de uso anónimos: no. Toca para ayudar", "Anonymous usage data: off. Tap to help"),
-                    color = Pal.Muted, fontWeight = FontWeight.Bold, fontSize = 12.sp,
-                    modifier = Modifier.clip(CircleShape).clickable(role = SemRole.Button) { shareData = !shareData; Analytics.setAccepted(shareData) }.padding(vertical = 8.dp)
-                )
-            }
-        }
-
-        PillButton(
-            when {
-                !prefs.isConfigured || canCancel -> tr("Listo", "Done")
-                role == Role.COOK -> tr("Entrar a cocinar", "Start cooking")
-                else -> tr("Entrar a comer", "Let's eat")
-            },
-            Brush.linearGradient(listOf(Pal.Peach, Pal.Pink)), Pal.Dark,
-            Modifier.fillMaxWidth(), height = 56.dp, enabled = canSave
-        ) {
-            Analytics.tap("entrar")
-            if (code != prefs.houseCode || Prefs.normalizeServer(server) != prefs.server) {
-                if (code != prefs.houseCode) Analytics.houseSet(prefs, createdAt, how)
-                prefs.houseCode = code
-                prefs.server = server
-                prefs.lastMessageId = null
-                prefs.clearMembers()
-                prefs.lastHiTime = 0
-            }
-            if (prefs.role != role || prefs.name != name.trim()) prefs.lastHiTime = 0
-            prefs.name = name.trim()
-            prefs.role = role
-            ListenerService.start(ctx, restart = true)
-            CookWidget.updateAll(ctx)
-            onDone()
-        }
-        if (canCancel) {
-            Text(
-                tr("Cancelar", "Cancel"), color = Pal.Muted, fontWeight = FontWeight.Bold, fontSize = 15.sp,
-                modifier = Modifier.align(Alignment.CenterHorizontally).clip(CircleShape)
-                    .clickable(role = SemRole.Button, onClick = onDone).padding(horizontal = 20.dp, vertical = 6.dp)
-            )
-        }
-    }
-}
-
-/** Auto / Español / English. Al cambiar, se redibuja la pantalla. */
-@Composable
-private fun LanguagePicker() {
-    val ctx = LocalContext.current
-    val current = remember { Lang.current(ctx) }
-    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-        Text(tr("Idioma", "Language"), color = Pal.Muted, fontSize = 13.sp, fontWeight = FontWeight.Bold)
-        listOf(Lang.AUTO to tr("Auto", "Auto"), "es" to "Español", "en" to "English").forEach { (code, label) ->
-            val on = code == current
-            Text(
-                label, color = if (on) Pal.Dark else Pal.Ink, fontWeight = FontWeight.ExtraBold, fontSize = 13.sp,
-                modifier = Modifier.clip(CircleShape).background(if (on) Pal.Butter else Pal.Surface2)
-                    .clickable(role = SemRole.RadioButton) {
-                        if (!on) { Lang.set(ctx, code); (ctx as? android.app.Activity)?.recreate() }
-                    }
-                    .padding(horizontal = 12.dp, vertical = 7.dp)
-            )
-        }
-    }
-}
-
-@Composable
-private fun fieldColors() = OutlinedTextFieldDefaults.colors(
-    focusedBorderColor = Pal.Peach, unfocusedBorderColor = Pal.Surface2,
-    focusedLabelColor = Pal.Peach, unfocusedLabelColor = Pal.Muted,
-    focusedTextColor = Pal.Ink, unfocusedTextColor = Pal.Ink, cursorColor = Pal.Peach,
-)
-
-@Composable
-private fun RoleCard(
-    label: String, tag: String, selected: Boolean, brush: Brush, modifier: Modifier,
-    onClick: () -> Unit, face: @Composable () -> Unit,
-) {
-    val scale by animateFloatAsState(if (selected) 1.03f else .96f, spring(.45f, 420f), label = "rs")
-    val fade by animateFloatAsState(if (selected) 1f else .7f, tween(200, easing = EaseOut), label = "ra")
-    val reduce = rememberReduceMotion()
-    val hop = remember { Animatable(0f) }
-    LaunchedEffect(selected) {
-        if (selected && !reduce) { hop.snapTo(1f); hop.animateTo(0f, spring(.28f, 300f)) }
-    }
-    val press = remember { MutableInteractionSource() }
-    val haptic = rememberHaptic()
-    Column(
-        modifier.height(150.dp)
-            .pressScale(press, .95f)
-            .graphicsLayer { scaleX = scale; scaleY = scale; alpha = fade }
-            .clip(RoundedCornerShape(28.dp))
-            .background(brush)
-            .border(if (selected) 4.dp else 0.dp, if (selected) Color.White else Color.Transparent, RoundedCornerShape(28.dp))
-            .selectable(selected, press, LocalIndication.current, role = SemRole.RadioButton) { haptic(false); onClick() }
-            .padding(vertical = 10.dp, horizontal = 8.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.SpaceBetween
-    ) {
-        Text(label, fontFamily = Fredoka, fontWeight = FontWeight.SemiBold, fontSize = 12.sp, letterSpacing = 2.4.sp, color = Pal.Dark)
-        Box(Modifier.graphicsLayer {
-            translationY = -14.dp.toPx() * hop.value
-            rotationZ = 12f * hop.value
-            val k = 1f + .12f * hop.value; scaleX = k; scaleY = k
-        }) { face() }
-        Text(tag, fontFamily = Fredoka, fontWeight = FontWeight.Bold, fontSize = 20.sp, color = Pal.Dark)
-    }
-}
-
-
-private val eaterStars = listOf(
-    Star(.12f, .28f, 11f, Pal.Butter), Star(.9f, .48f, 8f, Pal.Butter), Star(.14f, .78f, 8f, Pal.Sky),
-    Star(.22f, .56f, 4f, Pal.Lavender, dot = true), Star(.78f, .34f, 3f, Pal.Lavender, dot = true), Star(.9f, .7f, 4f, Pal.Sky, dot = true),
-)
-
-// ---------- Cocinero ----------
-
-// ---------- Comensal ----------
-
-@Composable
-internal fun EaterHome(prefs: Prefs, tick: Long, resumeTick: Int, onEdit: () -> Unit) {
-    val ctx = LocalContext.current
-    val ringing = remember(tick) { AlarmController.isRinging }
-    val scores = remember(tick) { prefs.cookScores() }
-    var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
-    LaunchedEffect(tick) { while (true) { now = System.currentTimeMillis(); delay(30_000) } }
-    val rate = remember(tick, now) { prefs.pendingRate?.takeIf { now >= it.dueAt && now - it.dueAt < 12 * 3600_000L } }
-    val bob = rememberBob()
-    val haptic = rememberHaptic()
-
-    Column(Modifier.fillMaxSize().background(Pal.Night).verticalScroll(rememberScrollState()).navigationBarsPadding()) {
-        Hero(
-            height = 500.dp,
-            base = Brush.verticalGradient(listOf(Color(0xFF2B2156), Color(0xFF1C1830))),
-            glows = arrayOf(Glow(Pal.Lavender, .1f, .05f, .75f, .50f), Glow(Pal.Sky, .95f, .7f, .6f, .35f), Glow(Pal.Pink, .5f, .5f, .5f, .18f)),
-            stars = eaterStars, moon = Offset(.86f, .3f)
-        ) {
-            HomeHeader(prefs, tr("HAMBRIENTO", "HUNGRY"), Pal.Teal, Pal.Lavender, onEdit)
-            VSpace(22)
-            HungryBlob(Modifier.width(280.dp).graphicsLayer { translationY = bob })
-            VSpace(14)
-            Text(
-                if (ringing) tr("¡La comida está lista!", "Dinner's ready!") else tr("Esperando la comida…", "Waiting for dinner…"),
-                fontFamily = Fredoka, fontWeight = FontWeight.Bold, fontSize = 28.sp, color = Color.White, textAlign = TextAlign.Center
-            )
-            Text(
-                tr("Te va a sonar aunque estés en silencio", "It will ring even on silent"), fontSize = 15.sp,
-                color = Color.White.copy(alpha = .85f), fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center
-            )
-        }
-
-        Column(Modifier.padding(22.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            if (ringing) ReplyButtons { haptic(true); AlarmController.confirm(ctx, it) }
-            remember(tick) { Today.pendingAsk(prefs) }?.let { a -> key(a.id) { AskCard(a) } }
-            MenuCard(prefs, tick)
-            rate?.let { p ->
-                key(p.callId) {
-                    RateCard(p, onSend = { s, c -> Calls.rate(ctx, p, s, c) }, onSkip = { Calls.skipRating(ctx) })
-                }
-            }
-            key(resumeTick, tick) { PermissionsCard(rememberPermItems()) }
-            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                Tile(tr("Suena en silencio y No molestar", "Rings on silent and Do Not Disturb"), Brush.linearGradient(listOf(Pal.Butter, Pal.Peach)), Pal.Dark, Modifier.weight(1f)) {
-                    Text("!", color = Color(0xFFC93A1E), fontFamily = Fredoka, fontWeight = FontWeight.Bold, fontSize = 24.sp)
-                }
-                Tile(tr("Para hasta que digas “¡Voy!”", "Stops when you say “Coming!”"), Brush.linearGradient(listOf(Pal.Mint, Pal.Teal)), Pal.Dark, Modifier.weight(1f)) {
-                    Text("✓", color = Color(0xFF17804B), fontFamily = Fredoka, fontWeight = FontWeight.Bold, fontSize = 22.sp)
-                }
-            }
-            ScoresCard(scores)
-        }
-    }
-}
-
-private fun formatTime(ms: Long) = SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date(ms))
-
 // ---------- Permisos ----------
 
 internal class PermItem(val title: String, val desc: String, val action: () -> Unit)
@@ -474,7 +198,6 @@ internal fun rememberPermItems(): List<PermItem> {
     val ctx = LocalContext.current
     val pkg = ctx.packageName
     val nm = ctx.getSystemService(NotificationManager::class.java)
-    val pm = ctx.getSystemService(PowerManager::class.java)
     val launcher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { AppEvents.bump() }
 
     val items = buildList {
@@ -482,19 +205,9 @@ internal fun rememberPermItems(): List<PermItem> {
             ContextCompat.checkSelfPermission(ctx, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
         ) add(PermItem(tr("Notificaciones", "Notifications"), tr("Para poder avisarte.", "So we can alert you.")) { launcher.launch(Manifest.permission.POST_NOTIFICATIONS) })
 
-        if (!pm.isIgnoringBatteryOptimizations(pkg)) add(
-            PermItem(tr("Batería sin restricciones", "Unrestricted battery"), tr("Para que siga escuchando con la pantalla apagada.", "So it keeps listening with the screen off.")) {
-                ctx.startActivity(Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:$pkg")))
-            }
-        )
         if (Build.VERSION.SDK_INT >= 34 && !nm.canUseFullScreenIntent()) add(
             PermItem(tr("Pantalla completa", "Full screen"), tr("Para mostrar la alarma con el teléfono bloqueado.", "To show the alarm on the lock screen.")) {
                 ctx.startActivity(Intent(Settings.ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT, Uri.parse("package:$pkg")))
-            }
-        )
-        if (!nm.isNotificationPolicyAccessGranted) add(
-            PermItem(tr("Acceso a No molestar", "Do Not Disturb access"), tr("Para sonar con No molestar activado. Busca \"¡A comer!\" y actívalo.", "To ring with Do Not Disturb on. Find \"¡A comer!\" and turn it on.")) {
-                ctx.startActivity(Intent(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS))
             }
         )
     }

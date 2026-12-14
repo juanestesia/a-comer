@@ -170,29 +170,3 @@ internal fun AskCard(a: Ask) {
         }
     }
 }
-
-/** "Hoy hay…" con foto (si hay). Lo ven todos. */
-@Composable
-internal fun MenuCard(prefs: Prefs, tick: Long) {
-    val ctx = LocalContext.current
-    val m = remember(tick) { Today.menu(prefs) } ?: return
-    val photo = remember(tick, m.time) {
-        if (m.hasPhoto) BitmapFactory.decodeFile(Today.menuPhoto(ctx).absolutePath)?.asImageBitmap() else null
-    }
-    Column(
-        Modifier.enter(0).fillMaxWidth().clip(RoundedCornerShape(28.dp))
-            .background(Brush.linearGradient(listOf(Pal.Butter, Pal.Peach)))
-    ) {
-        photo?.let { Image(it, null, Modifier.fillMaxWidth().height(180.dp), contentScale = ContentScale.Crop) }
-        Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            Box(Modifier.size(56.dp).clip(CircleShape).background(Color.White.copy(alpha = .7f)), contentAlignment = Alignment.Center) {
-                Text(m.emoji, fontSize = 30.sp)
-            }
-            Column(Modifier.weight(1f)) {
-                Text(tr("HOY HAY", "TODAY"), fontFamily = Fredoka, fontWeight = FontWeight.SemiBold, fontSize = 12.sp, letterSpacing = 2.sp, color = Pal.Dark.copy(alpha = .7f))
-                Text(m.text.ifBlank { tr("Sorpresa", "Surprise") }, fontFamily = Fredoka, fontWeight = FontWeight.Bold, fontSize = 22.sp, color = Pal.Dark, lineHeight = 26.sp)
-                Text(tr("Menú de ${m.from}", "Menu by ${m.from}"), color = Pal.Dark.copy(alpha = .7f), fontSize = 13.sp, fontWeight = FontWeight.Bold)
-            }
-        }
-    }
-}

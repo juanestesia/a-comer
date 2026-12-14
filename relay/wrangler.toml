@@ -1,0 +1,12 @@
+name = "a-comer-relay"
+main = "src/index.js"
+compatibility_date = "2026-12-01"
+
+[vars]
+FCM_PROJECT = "a-comer-2e73f"
+
+# Límite simple por IP para que nadie llene la cuota gratis.
+[[ratelimits]]
+name = "LIMIT"
+namespace_id = "1001"
+simple = { limit = 60, period = 60 }

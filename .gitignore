@@ -11,3 +11,8 @@ local.properties
 *.iml
 .DS_Store
 captures/
+# Cloudflare
+relay/.wrangler/
+relay/node_modules/
+# Clave privada de Firebase: nunca al repo
+*firebase-adminsdk*.json

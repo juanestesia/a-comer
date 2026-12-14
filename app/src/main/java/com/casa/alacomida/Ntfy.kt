@@ -39,6 +39,7 @@ object Msg {
         .put("name", prefs.name)
         .put("id", callId)
         .put("role", prefs.role?.name ?: "")
+        .put("ts", System.currentTimeMillis() / 1000)
 }
 
 /**
@@ -92,25 +93,54 @@ object Ntfy {
         true
     }.getOrDefault(false)
 
+    /**
+     * Envía un mensaje a la casa. Va por el reenviador de Cloudflare → Firebase, que despierta
+     * a los teléfonos aunque estén dormidos. También se deja en ntfy, sin esperar respuesta,
+     * para que lo reciban quienes todavía tienen la app vieja (v2.0 o antes).
+     */
     fun publish(ch: Channel, payload: JSONObject, retries: Int = 0, onResult: ((Boolean) -> Unit)? = null) {
-        val body = Crypto.sealText(ch.key, payload.toString())
+        val sealed = Crypto.sealText(ch.key, payload.toString())
+        legacy(ch, sealed)
+        Relay.send(ch.topic, sealed, Relay.ttlFor(payload.optString("t")), retries, onResult)
+    }
+
+    private fun legacy(ch: Channel, sealed: String) {
         val req = Request.Builder()
             .url("${ch.server}/${ch.topic}")
-            .post(body.toRequestBody("text/plain; charset=utf-8".toMediaType()))
+            .post(sealed.toRequestBody("text/plain; charset=utf-8".toMediaType()))
             .build()
         client.newCall(req).enqueue(object : Callback {
+            override fun onFailure(call: Call, e: IOException) {}
+            override fun onResponse(call: Call, response: Response) = response.close()
+        })
+    }
+}
+
+/** Reenviador en Cloudflare (ver carpeta relay/): pasa el mensaje cifrado a Firebase. */
+object Relay {
+    const val URL = "https://a-comer-relay.a-comer.workers.dev/send"
+    private val main = Handler(Looper.getMainLooper())
+
+    /** El llamado vence rápido; lo demás (pregunta, menú, estrellas) puede llegar más tarde. */
+    fun ttlFor(type: String) = if (type == Msg.CALL || type == Msg.SOON) 900 else 12 * 3600
+
+    fun send(topic: String, sealed: String, ttlSec: Int, retries: Int = 0, onResult: ((Boolean) -> Unit)? = null) {
+        val body = JSONObject().put("topic", topic).put("data", sealed).put("ttl", ttlSec).toString()
+        val req = Request.Builder().url(URL)
+            .post(body.toRequestBody("application/json".toMediaType()))
+            .build()
+        Ntfy.client.newCall(req).enqueue(object : Callback {
             override fun onFailure(call: Call, e: IOException) = fail()
             override fun onResponse(call: Call, response: Response) {
-                val ok = response.use { it.isSuccessful }
-                if (ok) done(true) else fail()
+                val code = response.use { it.code }
+                // 4xx: el mensaje no sirve, no tiene sentido reintentar.
+                if (code in 200..299) done(true) else if (code in 400..499 && code != 429) done(false) else fail()
             }
             private fun fail() {
-                if (retries > 0) main.postDelayed({ publish(ch, payload, retries - 1, onResult) }, 5_000)
+                if (retries > 0) main.postDelayed({ send(topic, sealed, ttlSec, retries - 1, onResult) }, 5_000)
                 else done(false)
             }
-            private fun done(ok: Boolean) {
-                onResult?.let { cb -> main.post { cb(ok) } }
-            }
+            private fun done(ok: Boolean) { onResult?.let { cb -> main.post { cb(ok) } } }
         })
     }
 }

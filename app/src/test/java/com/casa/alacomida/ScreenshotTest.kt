@@ -4,9 +4,12 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import com.casa.alacomida.ui.AppTheme
@@ -69,9 +72,54 @@ class ScreenshotTest {
         shot("7-cook-en") { CookHome(p, 0, 0) {} }
     }
 
+    /** Primera vez: nombre y casa (crear por defecto). Al continuar, pasa a elegir rol. */
     @Test fun rolAlAbrir() {
-        val p = prefs(Role.COOK, "Mamá")
+        val p = prefs(null, "")
+        p.houseCode = ""
         shot("0-rol-al-abrir") { SetupScreen(p, canCancel = false) {} }
+        rule.onNodeWithText("Empecemos").assertExists()
+        rule.onNodeWithText("Crear una casa").assertExists()
+    }
+
+    /** Uso diario: un toque en "Cocino" entra como chef. */
+    @Test fun rolUnToque() {
+        val p = prefs(Role.EATER, "Mamá")
+        var done = false
+        AppEvents.connected.value = true
+        rule.setContent { AppTheme { SetupScreen(p, canCancel = false) { done = true } } }
+        rule.onNodeWithText("Cocino").performClick()
+        org.junit.Assert.assertTrue(done)
+        org.junit.Assert.assertEquals(Role.COOK, p.role)
+    }
+
+    @Config(qualifiers = "w390dp-h844dp-xxhdpi", fontScale = 1.3f)
+    @Test fun rolLetraGrande() {
+        val p = prefs(Role.COOK, "Mamá")
+        shot("22-rol-letra-grande", at = 600) { SetupScreen(p, canCancel = true) {} }
+        rule.onNodeWithText("Cambiar nombre, casa o idioma").assertIsDisplayed()
+    }
+
+    /** Llega una invitación: abre "Unirme" con el código cargado. */
+    @Test fun rolInvitacion() {
+        val p = prefs(null, "")
+        p.houseCode = ""
+        shot("20-unirme", at = 600) { SetupScreen(p, canCancel = false, invite = Invite.Data("alacomida-abcdefgh2345", null)) {} }
+        rule.onNodeWithText("Invitación cargada.").assertExists()
+    }
+
+    /** Cambiar de casa avisa antes, y "Quedarme en mi casa" no cambia nada. */
+    @Test fun rolCambiarCasa() {
+        val p = prefs(Role.COOK, "Mamá")
+        shot("21-cambiar-casa", at = 600) { SetupScreen(p, canCancel = true) {} }
+        rule.onNodeWithText("Cambiar nombre, casa o idioma").performClick()
+        rule.mainClock.advanceTimeBy(400)
+        rule.onNodeWithText("Cambiar de casa").performClick()
+        rule.mainClock.advanceTimeBy(400)
+        rule.onNodeWithText("dejas tu casa actual", substring = true).assertExists()
+        rule.onRoot().captureRoboImage("../screenshots/21-cambiar-casa.png")
+        rule.onNodeWithText("Quedarme en mi casa").performClick()
+        rule.onNodeWithText("Guardar").performClick()
+        org.junit.Assert.assertEquals("alacomida-k3m9x2p7qr8tfz", p.houseCode)
     }
 
     @Test fun chefCompacto() {
@@ -187,11 +235,9 @@ class ScreenshotTest {
     @Test fun otroChefTambienRecibe() {
         val p = prefs(Role.COOK, "Papá")
         val ch = Channel.of(p)
-        val s = org.robolectric.Robolectric.buildService(ListenerService::class.java).get()
         fun recibe(id: String, type: String, extra: org.json.JSONObject.() -> Unit = {}) {
             val m = org.json.JSONObject().put("t", type).put("from", "d-mama").put("name", "Mamá").put("id", id).put("role", "COOK").apply(extra)
-            s.handleLine(p, ch, org.json.JSONObject().put("event", "message").put("id", "m$id")
-                .put("time", System.currentTimeMillis() / 1000).put("message", Crypto.sealText(ch.key, m.toString())).toString())
+            Inbox.handle(RuntimeEnvironment.getApplication(), p, ch, Crypto.sealText(ch.key, m.toString()), System.currentTimeMillis() / 1000)
         }
         recibe("q9", Msg.ASK)
         org.junit.Assert.assertEquals("q9", Today.pendingAsk(p)?.id)
@@ -241,15 +287,84 @@ class ScreenshotTest {
         shot("8-alarm-en") { AlarmScreen("Mom", level = 1, onConfirm = {}) }
     }
 
-    @Config(qualifiers = "w390dp-h2300dp-xxhdpi")
-    @Test fun comensal() {
+    /** Sin permisos faltantes, para ver los otros estados del globo. */
+    private val none = emptyList<PermItem>()
+
+    private fun mine(p: Prefs, kind: String, code: String, st: SendState, t: Long = System.currentTimeMillis(), extra: String = "") =
+        p.put("mine-$kind", org.json.JSONObject().put("c", code).put("cook", "Mamá").put("t", t).put("st", st.name).put("m", "{}").put("x", extra).toString())
+
+    private fun eaterBase(): Prefs {
         val p = prefs(Role.EATER, "Juan")
-        p.pendingRate = PendingRate("d-mama", "Mamá", "c2", System.currentTimeMillis() - 1000)
-        Today.setPendingAsk(p, Ask("q1", "d-mama", "Mamá", System.currentTimeMillis()))
         Today.saveMenu(RuntimeEnvironment.getApplication(), Menu("🍝", "Fideos con salsa", "Mamá", System.currentTimeMillis(), false))
         p.addRating(Rating("d-mama", "Mamá", "d-pedro", "Pedro", 5, "Riquísimo", "c1", 1))
         p.addRating(Rating("d-papa", "Papá", "d-pedro", "Pedro", 4, "", "c0", 1))
-        shot("3-comensal") { EaterHome(p, 0, 0) {} }
+        return p
+    }
+
+    @Config(qualifiers = "w390dp-h1200dp-xxhdpi")
+    @Test fun comensal() {
+        val p = eaterBase()
+        p.pendingRate = PendingRate("d-mama", "Mamá", "c2", System.currentTimeMillis() - 1000)
+        Today.setPendingAsk(p, Ask("q1", "d-mama", "Mamá", System.currentTimeMillis()))
+        shot("3-comensal") { EaterHome(p, 0, 0, none) {} }
+        rule.onNodeWithText("¿Comes hoy?").assertExists()
+        rule.onNodeWithText("Dar estrellas a Mamá").performClick()
+        rule.mainClock.advanceTimeBy(600)
+        rule.onNodeWithText("¿Cómo estuvo la comida de Mamá?").assertExists()
+    }
+
+    /** Sin permisos, el globo lo dice antes que nada. */
+    @Test fun hambrientoPermisos() {
+        val p = eaterBase()
+        shot("23-hambriento-permisos") { EaterHome(p, 0, 0) {} }
+        rule.onNodeWithText("Así no te va a sonar").assertExists()
+    }
+
+    @Test fun hambrientoSonando() {
+        val p = eaterBase()
+        AlarmController.currentCallId = "x1"; AlarmController.currentFrom = "Mamá"
+        try {
+            shot("24-hambriento-sonando") { EaterHome(p, 0, 0, none) {} }
+            rule.onNodeWithText("¡La comida está lista!").assertExists()
+        } finally { AlarmController.currentCallId = null; AlarmController.currentFrom = "" }
+    }
+
+    /** Después de responder queda a la vista, y "Cambiar" vuelve a abrir la pregunta. */
+    @Test fun hambrientoRespondio() {
+        val p = eaterBase()
+        val now = System.currentTimeMillis()
+        p.put("lastRing", org.json.JSONObject().put("id", "c9").put("t", now - 120_000).put("cook", "Mamá").toString())
+        mine(p, Mine.ACK, "go", SendState.OK, now - 60_000)
+        mine(p, Mine.EAT, "late", SendState.OK, now - 30_000,
+            org.json.JSONObject().put("id", "q1").put("cook", "d-mama").put("cookName", "Mamá").put("t", now - 3_600_000).toString())
+        shot("25-hambriento-respondio") { val t by AppEvents.tick.collectAsState(); EaterHome(p, t, 0, none) {} }
+        rule.onNodeWithText("Le dijiste “¡Voy!” a Mamá").assertExists()
+        rule.onNodeWithText("Cambiar").performClick()
+        rule.mainClock.advanceTimeBy(600)
+        rule.onNodeWithText("¿Comes hoy?").assertExists()
+    }
+
+    @Test fun hambrientoFallo() {
+        val p = eaterBase()
+        mine(p, Mine.ACK, "go", SendState.FAILED)
+        shot("26-hambriento-fallo") { EaterHome(p, 0, 0, none) {} }
+        rule.onNodeWithText("No se pudo enviar").assertExists()
+        rule.onNodeWithText("Reintentar").assertExists()
+    }
+
+    @Test fun hambrientoNoRespondio() {
+        val p = eaterBase()
+        p.put("lastRing", org.json.JSONObject().put("id", "c9").put("t", System.currentTimeMillis() - 600_000).put("cook", "Mamá").toString())
+        shot("27-hambriento-no-respondio") { EaterHome(p, 0, 0, none) {} }
+        rule.onNodeWithText("Te llamaron a comer").assertExists()
+    }
+
+    @Config(qualifiers = "w390dp-h844dp-xxhdpi", fontScale = 1.3f)
+    @Test fun hambrientoLetraGrande() {
+        val p = eaterBase()
+        Today.setPendingAsk(p, Ask("q1", "d-mama", "Mamá", System.currentTimeMillis()))
+        shot("28-hambriento-letra-grande") { EaterHome(p, 0, 0, none) {} }
+        rule.onNodeWithText("Tarde").assertIsDisplayed()
     }
 
     @Test fun alarma() {

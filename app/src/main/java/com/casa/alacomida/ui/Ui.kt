@@ -202,16 +202,6 @@ fun DarkCard(modifier: Modifier = Modifier, color: Color = Pal.Surface, content:
     )
 }
 
-@Composable
-fun Tile(title: String, bg: Brush, fg: Color, modifier: Modifier = Modifier, icon: @Composable BoxScope.() -> Unit) {
-    Column(
-        modifier.clip(RoundedCornerShape(26.dp)).background(bg).padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp)
-    ) {
-        Box(Modifier.size(44.dp).clip(CircleShape).background(Color.White.copy(alpha = .75f)), contentAlignment = Alignment.Center, content = icon)
-        Text(title, color = fg, fontSize = 15.sp, fontWeight = FontWeight.ExtraBold, lineHeight = 19.sp)
-    }
-}
 
 @Composable
 fun VSpace(h: Int) = Spacer(Modifier.height(h.dp))
@@ -221,7 +211,7 @@ fun HSpace(w: Int) = Spacer(Modifier.width(w.dp))
 
 /** Estrella redondeadita de 5 puntas. */
 @Composable
-fun StarIcon(filled: Boolean, size: Dp, modifier: Modifier = Modifier) = Canvas(modifier.size(size)) {
+fun StarIcon(filled: Boolean, size: Dp, modifier: Modifier = Modifier, empty: Color = Color.White.copy(alpha = .18f)) = Canvas(modifier.size(size)) {
     val c = Offset(this.size.width / 2, this.size.height / 2 + this.size.height * .04f)
     val ro = this.size.minDimension / 2
     val ri = ro * .48f
@@ -241,7 +231,7 @@ fun StarIcon(filled: Boolean, size: Dp, modifier: Modifier = Modifier) = Canvas(
         drawPath(p, Pal.Butter)
         drawPath(p, Pal.Butter, style = style)
     } else {
-        drawPath(p, Color.White.copy(alpha = .18f), style = style)
+        drawPath(p, empty, style = style)
     }
 }
 

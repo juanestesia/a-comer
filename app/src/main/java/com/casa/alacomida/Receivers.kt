@@ -15,12 +15,9 @@ class AckReceiver : BroadcastReceiver() {
     }
 }
 
-/** Al prender el teléfono o actualizar la app, vuelve a escuchar. */
+/** Al actualizar la app se suscribe a los avisos, aunque nadie la abra (paso desde la v2.0). */
 class BootReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
-        when (intent.action) {
-            Intent.ACTION_BOOT_COMPLETED, Intent.ACTION_MY_PACKAGE_REPLACED ->
-                runCatching { ListenerService.start(context) }
-        }
+        if (intent.action == Intent.ACTION_MY_PACKAGE_REPLACED) runCatching { Push.sync(context) }
     }
 }

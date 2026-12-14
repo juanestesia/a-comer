@@ -54,9 +54,6 @@ class Prefs(context: Context) {
         set(v) { sp.edit().putString("server", normalizeServer(v)).apply() }
 
     /** Último mensaje leído (por canal: si cambia el canal, se empieza de cero). */
-    var lastMessageId: String?
-        get() = if (sp.getString("lastTopic", null) == Crypto.topic(houseCode) + server) sp.getString("lastMessageId", null) else null
-        set(v) { sp.edit().putString("lastMessageId", v).putString("lastTopic", Crypto.topic(houseCode) + server).apply() }
 
     var lastAlarmCallId: String?
         get() = sp.getString("lastAlarmCallId", null)

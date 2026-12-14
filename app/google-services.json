@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "472749857766",
+    "project_id": "a-comer-2e73f",
+    "storage_bucket": "a-comer-2e73f.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:472749857766:android:c630bace7d6551259a1427",
+        "android_client_info": {
+          "package_name": "com.casa.alacomida"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyDOizWJQIxfkCg94Wf351OzL8Mn6HArnCk"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

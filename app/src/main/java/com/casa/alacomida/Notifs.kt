@@ -10,9 +10,10 @@ import androidx.core.app.NotificationCompat
 
 object Notifs {
     const val ID_SERVICE = 1
-    private const val ID_ALARM = 2
+    const val ID_ALARM = 2
     private const val CH_SERVICE = "servicio"
     private const val CH_ALARM = "alarma"
+    /** Canal viejo que atravesaba "No molestar" (ya no se usa; se borra al iniciar). */
     private const val CH_ALARM_DND = "alarma_dnd"
     private const val CH_CONFIRM = "confirmaciones"
     private const val CH_SOON = "falta_poco"
@@ -26,28 +27,17 @@ object Notifs {
 
     private fun nm(c: Context) = c.getSystemService(NotificationManager::class.java)
 
-    /** Si nos dieron acceso a "No molestar", usamos un canal que lo atraviesa. */
-    private fun alarmChannel(c: Context) =
-        if (nm(c).isNotificationPolicyAccessGranted) CH_ALARM_DND else CH_ALARM
 
     fun ensureChannels(c: Context) {
         val nm = nm(c)
         nm.createNotificationChannel(
-            NotificationChannel(CH_SERVICE, tr("Conexión activa", "Active connection"), NotificationManager.IMPORTANCE_MIN).apply {
-                description = tr("Notificación fija mientras la app escucha avisos", "Ongoing notification while the app listens")
-                setShowBadge(false)
-            }
-        )
-        val alarmId = alarmChannel(c)
-        nm.createNotificationChannel(
-            NotificationChannel(alarmId, tr("Alarma de comida", "Dinner alarm"), NotificationManager.IMPORTANCE_HIGH).apply {
+            NotificationChannel(CH_ALARM, tr("Alarma de comida", "Dinner alarm"), NotificationManager.IMPORTANCE_HIGH).apply {
                 setSound(null, null) // el sonido lo reproduce AlarmController
                 enableVibration(false)
                 lockscreenVisibility = Notification.VISIBILITY_PUBLIC
-                setBypassDnd(true)
             }
         )
-        if (alarmId == CH_ALARM_DND) nm.deleteNotificationChannel(CH_ALARM)
+        nm.deleteNotificationChannel(CH_ALARM_DND)
         nm.createNotificationChannel(
             NotificationChannel(CH_CONFIRM, tr("Respuestas y estrellas", "Answers and stars"), NotificationManager.IMPORTANCE_HIGH)
         )
@@ -69,17 +59,17 @@ object Notifs {
         PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
     )
 
-    fun serviceNotification(c: Context, prefs: Prefs): Notification =
-        NotificationCompat.Builder(c, CH_SERVICE)
-            .setSmallIcon(R.drawable.ic_stat)
-            .setContentTitle(if (prefs.role == Role.COOK) tr("Atento a confirmaciones", "Listening for answers") else tr("Esperando que esté la comida", "Waiting for dinner"))
-            .setContentText(tr("¡A comer! está conectado", "¡A comer! is connected"))
-            .setOngoing(true)
-            .setContentIntent(openApp(c))
-            .setPriority(NotificationCompat.PRIORITY_MIN)
-            .build()
+    /** Antes la app quedaba escuchando con una notificación fija; ya no hace falta. */
+    fun dropLegacyService(c: Context) {
+        runCatching { nm(c).cancel(ID_SERVICE); nm(c).deleteNotificationChannel(CH_SERVICE) }
+    }
 
     fun showAlarm(c: Context, from: String) {
+        runCatching { nm(c).notify(ID_ALARM, alarmNotification(c, from)) }
+    }
+
+    /** También la usa [AlarmService] mientras suena. */
+    fun alarmNotification(c: Context, from: String): Notification {
         Notifs.ensureChannels(c)
         val full = PendingIntent.getActivity(
             c, 11, Intent(c, AlarmActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
@@ -89,7 +79,7 @@ object Notifs {
             c, req, Intent(c, AckReceiver::class.java).putExtra(AckReceiver.EXTRA_REPLY, r.code),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
         )
-        val n = NotificationCompat.Builder(c, alarmChannel(c))
+        val n = NotificationCompat.Builder(c, CH_ALARM)
             .setSmallIcon(R.drawable.ic_stat)
             .setContentTitle(tr("🍽️ ¡La comida está lista!", "🍽️ Dinner's ready!"))
             .setContentText(tr("$from te está llamando", "$from is calling you"))
@@ -104,7 +94,7 @@ object Notifs {
             .addAction(0, Reply.FIVE.button, ack(Reply.FIVE, 13))
             .addAction(0, Reply.NO.button, ack(Reply.NO, 14))
             .build()
-        runCatching { nm(c).notify(ID_ALARM, n) }
+        return n
     }
 
     fun cancelAlarm(c: Context) = nm(c).cancel(ID_ALARM)
